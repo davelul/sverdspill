@@ -1,8 +1,7 @@
 extends SceneTree
-## Automatisk test av sverdkampen. Kjøres slik:
+## Automatisk test av sverdkampen, kampklar vakt, håndlås og overkropp-først snuing.
+## Kjøres slik:
 ##   godot --headless -s res://tests/test_sword.gd
-## Simulerer musebevegelser og sjekker at rolige bevegelser ikke gjør skade,
-## mens raske hugg treffer dukka med skade som øker med farten.
 
 var game: Node
 var failures := 0
@@ -21,15 +20,24 @@ func _run() -> void:
 	game.player.position = Vector3(0, 0, 1.25)
 	await _frames(10)
 	game._set_playing(true)
-	_button(true)  # hold venstre museknapp: angrepsmodus
 	var dummy: TrainingDummy = game.dummy
 	var sword: SwordController = game.player.sword
 	var player: Player = game.player
-	player.edge_turn_strength = 0.0  # skru av kamera-snuing mens vi tester hugg
-	player.mouse_turn_share = 0.0
-	sword.reset_blade()
 
-	# 1) Rolige bevegelser: frem og tilbake sakte i 2 sekunder.
+	# 0) Uten venstre museknapp: kampklar vaktstilling tett inntil kroppen (bladet peker opp).
+	await _frames(40)
+	var ready_blade_y: float = sword.blade.global_transform.basis.y.y
+	print("Kampklar vakt: stilling=%s, blad-opp=%.2f" % [sword.current_stance, ready_blade_y])
+	_check(sword.current_stance == "Kampklar", "Uten venstreklikk skal sverdet være i 'Kampklar'-stilling (fikk '%s')" % sword.current_stance)
+	_check(ready_blade_y > 0.5, "I kampklar stilling skal sverdbladet holdes oppover (fikk y=%.2f)" % ready_blade_y)
+	_check(not sword.swinging, "Ingen hugg uten venstre museknapp")
+
+	# 1) Hold venstre museknapp: rolige bevegelser skal ikke gi hugg-treff.
+	_button(true)
+	player.edge_turn_strength = 0.0
+	player.mouse_turn_share = 0.0
+	await _frames(30)
+	sword.reset_blade()
 	for i in 120:
 		_move(Vector2(3 if (i / 30) % 2 == 0 else -3, 0))
 		await physics_frame
@@ -87,60 +95,74 @@ func _run() -> void:
 	print("Kasse dyttet: %.2f m" % moved)
 	_check(moved > 0.05, "Kassen skal bli dyttet av sverdet (flyttet %.2f m)" % moved)
 
-	# 7) Kamera-snuing: sverdet helt ut til siden skal snu spilleren.
-	player.edge_turn_strength = 1.0
-	player.mouse_turn_share = 0.4
+	# 7) Half Sword-modus (standard): kameraet skal IKKE slåss mot et raskt hugg.
 	player.position = Vector3(0, 0, 6)
+	player.mouse_turn_share = 0.0
+	player.edge_turn_strength = 0.0
 	await physics_frame
 	sword.reset_blade()
+	await _settle_here(Vector2(0.85, 0.2), sword)
+	var yaw_hs := player.rotation.y
+	await _swipe(Vector2(-250, 0), 6)
+	await _frames(30)
+	var hs_spin := absf(angle_difference(yaw_hs, player.rotation.y))
+	print("Kamera-bevegelse i ren Half Sword-sving: %.4f rad" % hs_spin)
+	_check(hs_spin < 0.02, "I Half Sword-modus skal kameraet ikke stjele musen under hugg (fikk %.3f rad)" % hs_spin)
+
+	# 8) Valgfri kant-snuing (når slått på): sverdet ut mot kanten snur kameraet, og står stille i ro.
+	player.edge_turn_strength = 1.0
+	player.mouse_turn_share = 0.4
+	await physics_frame
 	var yaw0 := player.rotation.y
-	for i in 40:
+	for i in 45:
 		_move(Vector2(8, 0))
 		await physics_frame
 	var turned := angle_difference(yaw0, player.rotation.y)
-	print("Snudd: %.2f rad" % turned)
-	_check(turned < -0.2, "Spilleren skal snu mot høyre når sverdet er ute ved kanten")
+	print("Kant-snudd: %.2f rad" % turned)
+	_check(turned < -0.2, "Spilleren skal snu mot høyre når kant-snuing er aktiv")
 
-	# 8) Sverdet holdt ute ved kanten UTEN å bevege musen: kameraet skal stå stille.
-	await _frames(40)  # la kameraet gli ferdig etter siste musebevegelse
+	await _frames(40)
 	var yaw1 := player.rotation.y
 	await _frames(60)
 	var drift := absf(angle_difference(yaw1, player.rotation.y))
 	print("Snuing uten musebevegelse: %.3f rad" % drift)
 	_check(drift < 0.01, "Kameraet skal ikke snu av seg selv når musen er i ro (%.3f)" % drift)
 
-	# 9) Raskt hugg: kameraet følger med, men spinner ikke.
-	await _settle_here(Vector2(0.9, 0.2), sword)
-	var yaw2 := player.rotation.y
-	await _swipe(Vector2(-300, 0), 6)
-	await _frames(60)
-	var spin := absf(angle_difference(yaw2, player.rotation.y))
-	print("Kamera-snuing under voldsomt hugg: %.3f rad" % spin)
-	_check(spin > 0.05, "Kameraet skal følge med på hugget (%.3f)" % spin)
-	_check(spin < 0.6, "Kameraet skal ikke spinne under raske hugg (%.3f)" % spin)
-
-	# 10) Rolig bevegelse opp/ned skal vippe kameraet.
-	var pitch0 := player.camera_pitch
-	for i in 40:
-		_move(Vector2(0, -6))
-		await physics_frame
-	print("Kamera vippet: %.3f rad" % (player.camera_pitch - pitch0))
-	_check(player.camera_pitch > pitch0 + 0.1, "Kameraet skal vippe opp når musen dras opp")
-
-	# 11) Slipp museknappen: fritt kamera. Musen snur kameraet, ikke sverdet.
+	# 9) Fritt kamera (slipp venstre museknapp) + overkropp-først snuing med beinskritt!
 	_button(false)
-	await _frames(120)
-	var rest := sword.aim
+	await _frames(60)
+	# Nullstill vinkel-forskjellen fra forrige test før vi tester snuing på stedet.
+	player.legs_world_yaw = player.global_rotation.y
+	player.is_turning_in_place = false
+	await _frames(6)
+	var legs0 := player.legs_world_yaw
 	var yaw3 := player.rotation.y
-	for i in 20:
+	# Liten snuing (~25 grader): kamera og overkropp snur, beina står plantet!
+	for i in 15:
 		_move(Vector2(10, 0))
 		await physics_frame
-	await _frames(5)
-	var free_turn := angle_difference(yaw3, player.rotation.y)
-	print("Fritt kamera snudd: %.3f rad, sverd flyttet: %.3f" % [free_turn, sword.aim.distance_to(rest)])
-	_check(absf(free_turn + 200.0 * player.turn_sensitivity_mouse) < 0.02, "Fritt kamera skal snu 1:1 med musen")
-	_check(sword.aim.distance_to(rest) < 0.05, "Sverdet skal hvile når museknappen ikke holdes")
+	await _frames(6)
+	var small_turn := angle_difference(yaw3, player.rotation.y)
+	var legs_moved_small := absf(angle_difference(legs0, player.legs_world_yaw))
+	print("Liten snuing: kamera=%.3f rad, bein-flytt=%.3f rad" % [small_turn, legs_moved_small])
+	_check(absf(small_turn + 150.0 * player.turn_sensitivity_mouse) < 0.02, "Fritt kamera skal snu 1:1 med musen")
+	_check(legs_moved_small < 0.05, "Ved liten snuing skal overkroppen snu først mens beina står plantet (beina flyttet %.3f rad)" % legs_moved_small)
+
+	# Stor snuing (~75 grader): beina skal nå ta justeringsskritt etter overkroppen!
+	for i in 30:
+		_move(Vector2(10, 0))
+		await physics_frame
+	await _frames(90)
+	var legs_diff_after := absf(angle_difference(player.legs_world_yaw, player.rotation.y))
+	print("Stor snuing: gjenstående vinkel mellom bein og overkropp=%.3f rad" % legs_diff_after)
+	_check(legs_diff_after < 0.15, "Etter stor snuing skal beina ha tatt skritt og tatt igjen overkroppen (diff=%.3f)" % legs_diff_after)
 	_check(not sword.swinging, "Ingen hugg uten angrepsmodus")
+
+	# 10) Sverd-lås: fysisk hjalte skal alltid være innenfor armens rekkevidde (ingen sveving).
+	var sh_world := player.global_transform * sword.shoulder
+	var hilt_dist := sword.blade.global_position.distance_to(sh_world)
+	print("Hjalte-avstand fra skulder: %.3f m" % hilt_dist)
+	_check(hilt_dist < 0.55, "Sverdhjaltet skal aldri sveve utenfor armens rekkevidde (%.3f m)" % hilt_dist)
 
 	print("RESULTAT: ", "ALT OK" if failures == 0 else "%d FEIL" % failures)
 	quit(failures)
@@ -168,8 +190,6 @@ func _swipe(per_frame: Vector2, frames: int) -> void:
 
 
 func _settle(aim: Vector2, sword: SwordController) -> void:
-	# Gå et skritt bakover (ellers stopper sverdet mot dukka), flytt siktet
-	# rolig dit hugget skal starte, og gå fram igjen.
 	var p: Node3D = game.player
 	p.position = Vector3(0, 0, 4.0)
 	await physics_frame

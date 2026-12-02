@@ -16,6 +16,12 @@ var _trail_hot: Array[bool] = []
 func _process(_delta: float) -> void:
 	if not visible or sword == null or camera == null:
 		return
+	if not sword.attack_held:
+		if not _trail.is_empty():
+			_trail.clear()
+			_trail_hot.clear()
+			queue_redraw()
+		return
 	var world := sword.target_tip_global()
 	if camera.is_position_behind(world):
 		return

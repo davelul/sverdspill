@@ -1,54 +1,66 @@
 class_name Player
 extends CharacterBody3D
-## Spilleren: går med WASD. Musen styrer kameraet fritt. Hold venstre museknapp
-## for angrepsmodus: da styrer musen sverdet, og kameraet følger mykt etter.
-## Sverdet styres av SwordController (barnet "SwordRig").
+## Spilleren: går med WASD.
+##
+## - Uten venstre museknapp: fritt kamera 1:1 med musen, og sverdet holdes i en
+##   kampklar vaktstilling tett inntil kroppen. Når du snur deg på stedet, snur
+##   hode og overkropp først, og beina tar justeringsskritt når vridningen blir stor.
+## - Hold venstre museknapp: Half Sword-modus. Musen styrer sverdet direkte uten at
+##   kameraet slåss mot svingen.
 
 const HERO_MODEL_PATH := "res://assets/models/helt_01.glb"
 
 ## Farten (m/s) der gå- og løpe-animasjonen passer med bakken.
-@export var walk_anim_speed := 1.6
-@export var run_anim_speed := 4.0
+@export var walk_anim_speed := 2.4
+@export var run_anim_speed := 5.6
 ## Hvor langt beina kan vri seg i forhold til overkroppen når du går sidelengs.
 @export var legs_turn_max_deg := 55.0
-@export var walk_speed := 4.0
-@export var sprint_speed := 7.0
+## Hvor langt overkroppen snur før beina tar skritt for å følge etter på stedet (grader).
+@export var turn_in_place_angle_deg := 42.0
+## Hvor raskt beina roterer inn mens de tar justeringsskritt (rad/s).
+@export var turn_in_place_speed := 5.5
+@export var walk_speed := 3.2
+@export var sprint_speed := 6.2
 @export var acceleration := 12.0
 @export var turn_speed_keys := 2.5
 ## Kamerafølsomhet i fritt kamera (når du ikke holder venstre museknapp).
 @export var turn_sensitivity_mouse := 0.003
-## Når sverdet er ute mot kanten (lengre enn dette fra midten) og du fortsetter
-## å dra musen utover, går mer og mer av bevegelsen til å snu kameraet.
-@export var edge_turn_start := 0.6
-## Hvor mye kanten snur kameraet (0 = av, 1 = full). Krever alltid at du drar musen.
-@export var edge_turn_strength := 1.0
-## Hvor stor del av sidelengs musebevegelse som snur kameraet
-## (resten flytter sverdet). 0 = bare sverdet, 1 = bare kameraet.
-@export var mouse_turn_share := 0.4
-## Hvor mye kameraet snur per piksel.
+## Når sverdet er helt ute mot kanten og du drar rolig utover, kan kameraet følge litt.
+@export var edge_turn_start := 0.80
+## Hvor mye kanten snur kameraet i aktiv modus (0 = av, 1 = full).
+@export var edge_turn_strength := 0.35
+## Hvor stor del av sidelengs musebevegelse i aktiv modus som snur kameraet.
+## 0.0 = ren Half Sword-styring (musen styrer bare sverdet under hugg).
+@export var mouse_turn_share := 0.0
+## Hvor mye kameraet snur per piksel i aktiv modus.
 @export var mouse_turn_sensitivity := 0.0035
-## Hvor stor del av opp/ned-bevegelse som vipper kameraet opp og ned.
-@export var mouse_pitch_share := 0.3
+## Hvor stor del av opp/ned-bevegelse i aktiv modus som vipper kameraet.
+@export var mouse_pitch_share := 0.0
 ## Hvor raskt kameraet tar igjen musen (høyere = strammere, lavere = mykere).
 @export var camera_smoothing := 16.0
 ## Maks fart kameraet kan snu med (radianer per sekund). Hindrer spinning.
 @export var camera_max_speed := 5.0
 ## Hvor langt kameraet kan "henge etter" før resten av bevegelsen droppes.
 @export var camera_max_backlog := 0.4
-## Under raske hugg følger kameraet bare så mye av musen (0 = står stille,
-## 1 = like mye som ved rolige bevegelser).
-@export var camera_follow_in_swing := 0.45
+## Under raske hugg følger kameraet bare så mye (0 = står i ro, slåss ikke mot hugget).
+@export var camera_follow_in_swing := 0.2
 ## Kameraet lener seg litt mot der sverdet er (0 = av).
-@export var camera_lean := 0.1
+@export var camera_lean := 0.07
 ## Grenser for hvor langt kameraet kan vippe ned og opp (grader).
 @export var pitch_min_deg := -65.0
 @export var pitch_max_deg := 35.0
 
 var camera_pitch := 0.0
+## Verdens-vinkelen (yaw) beina/hoftene faktisk står i akkurat nå.
+var legs_world_yaw := 0.0
+## Sant mens beina tar justeringsskritt for å ta igjen overkroppen.
+var is_turning_in_place := false
+
 var _model: Node3D
 var _rig: HeroRig
 var _anim_tree: AnimationTree
 var _legs_yaw := 0.0
+var _turn_step_blend := 0.0
 ## Brukes av demo-modus til å la figuren gå av seg selv (x = sidelengs, y = framover).
 var auto_move := Vector2.ZERO
 var _yaw_todo := 0.0
@@ -71,6 +83,7 @@ var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 
 func _ready() -> void:
 	camera_pitch = camera_arm.rotation.x
+	legs_world_yaw = global_rotation.y
 	_setup_model()
 
 
@@ -99,8 +112,10 @@ func _setup_model() -> void:
 	_rig = HeroRig.new()
 	_rig.name = "HeroRig"
 	_rig.player = self
+	_rig.sword_visual = sword.sword_visual
 	skeleton.add_child(_rig)
 	_rig.setup(skeleton)
+	sword.hero_rig = _rig
 
 	# Mål skulder og armlengde på modellen, så sverdet alltid er innen rekkevidde.
 	var m := _rig.measure(skeleton)
@@ -109,8 +124,7 @@ func _setup_model() -> void:
 		var unit := sk_to_player.basis.get_scale().x
 		sword.shoulder = sk_to_player * (m.shoulder as Vector3)
 		var arm_len: float = (m.upper + m.lower) * unit + _rig.palm_offset
-		sword.reach_straight = arm_len * 0.96
-		sword.reach_bent = arm_len * 0.72
+		sword.configure_from_arm_length(arm_len)
 		sword.reset_blade()
 
 	if not players.is_empty():
@@ -134,7 +148,7 @@ func _setup_animations(ap: AnimationPlayer) -> void:
 			run = a
 	if idle == "":
 		return
-	# Blander mykt mellom stå, gå og løp ut fra farten.
+	# Blander mykt mellom stå, gå og løp ut fra farten (og justeringsskritt ved snuing).
 	var space := AnimationNodeBlendSpace1D.new()
 	space.min_space = 0.0
 	space.max_space = run_anim_speed
@@ -162,34 +176,97 @@ func _anim_node(anim_name: String) -> AnimationNodeAnimation:
 	return n
 
 
-## Oppdaterer animasjon, hvilken vei beina peker, og arm/overkropp.
+## Oppdaterer animasjon, overkropp-først snuing med beinskritt, og arm/sverd-IK.
 func _update_model(delta: float) -> void:
 	if _model == null:
 		return
+	var facing_yaw := global_rotation.y
 	var local_vel := global_transform.basis.inverse() * Vector3(velocity.x, 0.0, velocity.z)
 	var speed := local_vel.length()
 	var forward := -local_vel.z
 	var backwards := forward < -0.3 * speed and speed > 0.3
 
-	# Beina vender dit du går. Går du bakover, spilles animasjonen baklengs.
-	var want_yaw := 0.0
-	if speed > 0.3:
-		want_yaw = atan2(local_vel.x, -forward) if backwards else atan2(-local_vel.x, forward)
-		want_yaw = clampf(want_yaw, -deg_to_rad(legs_turn_max_deg), deg_to_rad(legs_turn_max_deg))
-	_legs_yaw = lerp_angle(_legs_yaw, want_yaw, 1.0 - exp(-10.0 * delta))
+	if speed > 0.25:
+		# Når du går/løper, svinger beina naturlig dit du beveger deg.
+		is_turning_in_place = false
+		var move_offset := atan2(local_vel.x, -forward) if backwards else atan2(-local_vel.x, forward)
+		move_offset = clampf(move_offset, -deg_to_rad(legs_turn_max_deg), deg_to_rad(legs_turn_max_deg))
+		var want_world_yaw := facing_yaw + move_offset
+		legs_world_yaw = lerp_angle(legs_world_yaw, want_world_yaw, 1.0 - exp(-10.0 * delta))
+		_turn_step_blend = lerpf(_turn_step_blend, 0.0, 1.0 - exp(-12.0 * delta))
+	else:
+		# Står stille: overkropp og hode snur FØRST; beina blir stående plantet til
+		# vinkelforskjellen passerer terskelen, og tar da justeringsskritt etter!
+		var lag := angle_difference(legs_world_yaw, facing_yaw)
+		if absf(lag) > deg_to_rad(turn_in_place_angle_deg):
+			is_turning_in_place = true
+		if is_turning_in_place:
+			var step_rate := maxf(turn_in_place_speed, absf(lag) * 5.0)
+			legs_world_yaw = _move_angle_toward(legs_world_yaw, facing_yaw, step_rate * delta)
+			_turn_step_blend = lerpf(_turn_step_blend, 1.0, 1.0 - exp(-14.0 * delta))
+			if absf(angle_difference(legs_world_yaw, facing_yaw)) < deg_to_rad(4.0):
+				is_turning_in_place = false
+		else:
+			_turn_step_blend = lerpf(_turn_step_blend, 0.0, 1.0 - exp(-10.0 * delta))
+
+	_legs_yaw = angle_difference(facing_yaw, legs_world_yaw)
 	_model.rotation.y = PI + _legs_yaw
 
 	if _anim_tree:
-		_anim_tree.set("parameters/move/blend_position", minf(speed, run_anim_speed))
-		var scale := maxf(speed / run_anim_speed, 1.0)
-		_anim_tree.set("parameters/speed/scale", -scale if backwards else scale)
+		var anim_speed := speed
+		if _turn_step_blend > 0.01:
+			anim_speed = maxf(anim_speed, walk_anim_speed * 0.85 * _turn_step_blend)
+		_anim_tree.set("parameters/move/blend_position", clampf(anim_speed, 0.0, run_anim_speed))
+		var scale := 1.0
+		if speed > 0.25:
+			if speed <= walk_anim_speed * 1.15:
+				scale = clampf(speed / maxf(walk_anim_speed, 0.1), 0.65, 1.35)
+			else:
+				scale = maxf(speed / maxf(run_anim_speed, 0.1), 1.0)
+			if backwards:
+				scale = -scale
+		elif _turn_step_blend > 0.05:
+			scale = 1.15
+		_anim_tree.set("parameters/speed/scale", scale)
 
 	if _rig:
-		# Overkroppen vender framover (motvirker beina) og vrir seg med sverdet.
-		_rig.twist = -_legs_yaw + sword.torso_twist()
+		# Overkroppen snur først mot blikkretningen (body_lag) + vrir seg inn i sverdsvingen.
+		var body_lag := angle_difference(legs_world_yaw, facing_yaw)
+		var sword_twist := sword.torso_twist()
+		var spine_max := deg_to_rad(68.0)
+		var wanted_spine := body_lag + sword_twist
+		var clamped_spine := clampf(wanted_spine, -spine_max, spine_max)
+		_rig.spine_yaw = clamped_spine
+		# Hodet motvirker sverdvridningen så blikket alltid følger målet, og tar opp
+		# ekstra vridning hvis man snur kameraet veldig raskt.
+		var lag_overflow := body_lag - clampf(body_lag, -deg_to_rad(48.0), deg_to_rad(48.0))
+		_rig.head_yaw_counter = clampf(-sword_twist * 0.85 + lag_overflow, -deg_to_rad(50.0), deg_to_rad(50.0))
+		_rig.spine_pitch = deg_to_rad(-6.5) + sword.torso_lean_pitch()
+		_rig.spine_roll = sword.torso_lean_roll()
+		_rig.head_pitch = clampf(camera_pitch, deg_to_rad(-35.0), deg_to_rad(30.0)) * 0.55
+		_rig.aim_local = sword.get_hand_aim()
+		_rig.combat_blend = sword.combat_blend
+
+		# Venstre arm holdes i kamp-motvekt når man slåss/går, men svinger fritt ved sprint.
+		var sprint_t := clampf((speed - walk_speed) / maxf(sprint_speed - walk_speed, 0.1), 0.0, 1.0)
+		_rig.left_arm_weight = 0.88 if sword.attack_held else lerpf(0.80, 0.15, sprint_t)
+
 		var blade_xf := sword.blade.get_global_transform_interpolated()
-		_rig.blade_dir = blade_xf.basis.y
-		_rig.hand_target = blade_xf.origin - blade_xf.basis.y * sword.grip_offset
+		_rig.blade_world_basis = blade_xf.basis.orthonormalized()
+		_rig.blade_dir = _rig.blade_world_basis.y
+		_rig.blade_edge = _rig.blade_world_basis.x
+		_rig.hand_target = blade_xf.origin - _rig.blade_dir * sword.grip_offset
+
+		if _rig.has_live_pose:
+			var sh_local := global_transform.affine_inverse() * _rig.live_shoulder_world
+			sword.set_live_shoulder(sh_local, _rig.live_shoulder_world)
+
+
+static func _move_angle_toward(from: float, to: float, max_delta: float) -> float:
+	var diff := angle_difference(from, to)
+	if absf(diff) <= max_delta:
+		return to
+	return from + signf(diff) * max_delta
 
 
 func set_input_enabled(on: bool) -> void:
@@ -204,7 +281,7 @@ func _input(event: InputEvent) -> void:
 		var rel: Vector2 = event.screen_relative
 		_mouse_px_this_tick += rel.length()
 		if not sword.attack_held:
-			# Fritt kamera: musen styrer kameraet direkte, som i et vanlig spill.
+			# Fritt kamera: musen styrer kameraet direkte 1:1.
 			_free_yaw -= rel.x * turn_sensitivity_mouse
 			_free_pitch -= rel.y * turn_sensitivity_mouse
 		else:
@@ -215,16 +292,13 @@ func _input(event: InputEvent) -> void:
 		_pitch_todo = clampf(_pitch_todo, -camera_max_backlog, camera_max_backlog)
 
 
-## Hvor stor del av en musebevegelse som skal flytte kameraet (x = sidelengs,
-## y = opp/ned). Resten går til sverdet. Ved kanten, når du drar utover,
-## flytter kameraet seg mer. Kameraet følger alltid musen, også under hugg,
-## men mykt og med en fartsgrense så det aldri spinner.
+## Hvor stor del av en musebevegelse i aktiv modus som skal flytte kameraet.
+## Som standard (Half Sword-stil) er mouse_turn_share = 0, så hele musebevegelsen
+## går direkte til sverdet — kameraet slåss aldri mot huggene.
 func camera_share_for(rel: Vector2) -> Vector2:
-	# Siktet har y opp, skjermen har y ned.
 	var aim := Vector2(sword.aim.x, -sword.aim.y)
-	# Jo raskere musen går (hugg), jo mindre av bevegelsen går til kameraet.
 	var speed := maxf(_mouse_speed, rel.length() * 120.0)
-	var scale := lerpf(1.0, camera_follow_in_swing, smoothstep(700.0, 2500.0, speed))
+	var scale := lerpf(1.0, camera_follow_in_swing, smoothstep(600.0, 2200.0, speed))
 	return Vector2(
 		_share_axis(rel.x, aim.x, mouse_turn_share),
 		_share_axis(rel.y, aim.y, mouse_pitch_share)) * scale
@@ -271,8 +345,9 @@ func _physics_process(delta: float) -> void:
 	_pitch_todo -= pitch_step
 	camera_pitch = clampf(camera_pitch + pitch_step, deg_to_rad(pitch_min_deg), deg_to_rad(pitch_max_deg))
 
-	# Kameraet lener seg litt mot sverdet, så blikket følger hugget.
-	_lean = _lean.lerp(Vector2(sword.aim.x, sword.aim.y) * camera_lean, 1.0 - exp(-6.0 * delta))
+	# Kameraet lener seg svakt mot sverdet i aktiv modus, så blikket rammer inn hugget.
+	var target_lean := Vector2(sword.aim.x, sword.aim.y) * camera_lean * sword.combat_blend
+	_lean = _lean.lerp(target_lean, 1.0 - exp(-6.0 * delta))
 	camera_arm.rotation = Vector3(camera_pitch + _lean.y, -_lean.x, 0.0)
 
 	var input := Vector2.ZERO
