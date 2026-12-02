@@ -1,4 +1,4 @@
-[gd_scene load_steps=12 format=3]
+[gd_scene load_steps=16 format=3]
 
 [ext_resource type="Script" path="res://scripts/game.gd" id="1_game"]
 [ext_resource type="PackedScene" path="res://scenes/player.tscn" id="2_player"]
@@ -38,6 +38,19 @@ albedo_color = Color(0.55, 0.53, 0.5, 1)
 material = SubResource("stone_mat")
 size = Vector3(1, 1, 1)
 
+[sub_resource type="StandardMaterial3D" id="crate_mat"]
+albedo_color = Color(0.6, 0.42, 0.22, 1)
+
+[sub_resource type="BoxMesh" id="crate_mesh"]
+material = SubResource("crate_mat")
+size = Vector3(0.7, 0.7, 0.7)
+
+[sub_resource type="BoxShape3D" id="crate_shape"]
+size = Vector3(0.7, 0.7, 0.7)
+
+[sub_resource type="PhysicsMaterial" id="crate_phys"]
+friction = 0.8
+
 [node name="Main" type="Node3D"]
 script = ExtResource("1_game")
 
@@ -71,3 +84,42 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 3)
 
 [node name="TrainingDummy" parent="." instance=ExtResource("3_dummy")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
+
+[node name="Crate1" type="RigidBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.2, 0.35, 0.6)
+collision_layer = 5
+collision_mask = 3
+mass = 4.0
+physics_material_override = SubResource("crate_phys")
+
+[node name="Mesh" type="MeshInstance3D" parent="Crate1"]
+mesh = SubResource("crate_mesh")
+
+[node name="Shape" type="CollisionShape3D" parent="Crate1"]
+shape = SubResource("crate_shape")
+
+[node name="Crate2" type="RigidBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.2, 1.05, 0.6)
+collision_layer = 5
+collision_mask = 3
+mass = 4.0
+physics_material_override = SubResource("crate_phys")
+
+[node name="Mesh" type="MeshInstance3D" parent="Crate2"]
+mesh = SubResource("crate_mesh")
+
+[node name="Shape" type="CollisionShape3D" parent="Crate2"]
+shape = SubResource("crate_shape")
+
+[node name="Crate3" type="RigidBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.4, 0.35, 0.2)
+collision_layer = 5
+collision_mask = 3
+mass = 4.0
+physics_material_override = SubResource("crate_phys")
+
+[node name="Mesh" type="MeshInstance3D" parent="Crate3"]
+mesh = SubResource("crate_mesh")
+
+[node name="Shape" type="CollisionShape3D" parent="Crate3"]
+shape = SubResource("crate_shape")

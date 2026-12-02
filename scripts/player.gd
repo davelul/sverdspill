@@ -8,6 +8,11 @@ extends CharacterBody3D
 @export var acceleration := 12.0
 @export var turn_speed_keys := 2.5
 @export var turn_sensitivity_mouse := 0.004
+## Når sverdet føres ut mot kanten (lengre enn dette fra midten), snur
+## spilleren og kameraet seg etter.
+@export var edge_turn_start := 0.55
+## Hvor fort spilleren snur seg når sverdet er helt ute ved kanten (0 = av).
+@export var edge_turn_speed := 2.2
 
 var input_enabled := false
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
@@ -36,6 +41,10 @@ func _physics_process(delta: float) -> void:
 		input = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 		var turn := Input.get_axis("turn_right", "turn_left")
 		rotate_y(turn * turn_speed_keys * delta)
+		# Kameraet følger sverdet: jo lenger ut mot kanten, jo fortere snur vi.
+		var ax := sword.aim.x
+		var excess := maxf(absf(ax) - edge_turn_start, 0.0) / maxf(1.0 - edge_turn_start, 0.01)
+		rotate_y(-signf(ax) * excess * excess * edge_turn_speed * delta)
 
 	var speed := sprint_speed if input_enabled and Input.is_action_pressed("sprint") else walk_speed
 	var dir := (transform.basis * Vector3(input.x, 0, input.y))

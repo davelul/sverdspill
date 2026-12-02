@@ -52,7 +52,7 @@ func _process(_delta: float) -> void:
 	_speed_bar.max_value = s.max_swing_speed
 	_speed_bar.value = s.tip_speed
 	_speed_bar.modulate = Color(1, 0.35, 0.25) if s.tip_speed > s.swing_speed_threshold else Color(0.6, 0.8, 1.0)
-	_stance_label.text = "Stilling: %s" % s.current_stance
+	_stance_label.text = "Stilling: %s%s" % [s.current_stance, "  (presser mot noe)" if s.is_blocked else ""]
 
 
 # Demo-modus: legg til ?demo på slutten av nettadressen (eller start med
@@ -75,7 +75,7 @@ func _start_demo() -> void:
 	_demo = true
 	_overlay.visible = false
 	_hud.visible = true
-	player.position = dummy.position + Vector3(0, 0, 1.5)
+	player.position = dummy.position + Vector3(0, 0, 1.9)
 
 
 func _physics_process(delta: float) -> void:
@@ -182,6 +182,7 @@ func _build_ui() -> void:
 	_add_slider("swing_speed_threshold", "Hugg-terskel (hvor fort du må svinge)", 2.0, 14.0, 0.5)
 	_add_slider("max_swing_speed", "Fart for full skade", 8.0, 30.0, 1.0)
 	_add_slider("follow_sharpness", "Hvor stramt sverdet følger musen", 4.0, 40.0, 1.0)
+	_add_slider("edge_turn_speed", "Kamera snur etter sverdet (0 = av)", 0.0, 5.0, 0.1, player)
 
 	var reset := Button.new()
 	reset.text = "Nullstill skade-teller"
@@ -191,7 +192,9 @@ func _build_ui() -> void:
 	_settings_panel.add_child(reset)
 
 
-func _add_slider(prop: String, text: String, min_v: float, max_v: float, step: float) -> void:
+func _add_slider(prop: String, text: String, min_v: float, max_v: float, step: float, target: Object = null) -> void:
+	if target == null:
+		target = player.sword
 	var row := HBoxContainer.new()
 	var label := Label.new()
 	label.custom_minimum_size = Vector2(300, 0)
@@ -202,11 +205,11 @@ func _add_slider(prop: String, text: String, min_v: float, max_v: float, step: f
 	slider.step = step
 	slider.custom_minimum_size = Vector2(160, 0)
 	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	slider.value = player.sword.get(prop)
+	slider.value = target.get(prop)
 	row.add_child(slider)
 	_settings_panel.add_child(row)
 	var update := func(v: float):
-		player.sword.set(prop, v)
+		target.set(prop, v)
 		label.text = "%s: %s" % [text, String.num(v, 4)]
 		_save_settings()
 	slider.value_changed.connect(update)
@@ -217,7 +220,7 @@ func _add_slider(prop: String, text: String, min_v: float, max_v: float, step: f
 func _save_settings() -> void:
 	var cfg := ConfigFile.new()
 	for prop in _sliders:
-		cfg.set_value("sverd", prop, player.sword.get(prop))
+		cfg.set_value("sverd", prop, _sliders[prop].value)
 	cfg.save(SETTINGS_PATH)
 
 
