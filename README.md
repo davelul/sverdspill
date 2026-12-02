@@ -8,3 +8,5 @@ Stilisert 3D sverdkampspill laget i Godot 4.7 (Compatibility-renderer).
 - **Oppsett:** [SETUP.md](SETUP.md)
 
 Åpne prosjektet i Godot ved å velge **Import** og filen `project.godot` i denne mappen.
+
+Nettleserversjonen bygges automatisk hver gang noe nytt lagres på GitHub.
