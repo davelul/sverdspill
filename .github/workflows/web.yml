@@ -44,6 +44,9 @@ jobs:
       - name: Importer prosjektet
         run: ./godot --headless --import || true
 
+      - name: Kjør automatiske tester
+        run: ./godot --headless -s res://tests/test_sword.gd
+
       - name: Eksporter til nettleser
         run: |
           mkdir -p build/web

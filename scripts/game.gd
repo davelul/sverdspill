@@ -1,0 +1,230 @@
+extends Node3D
+## Hovedscenen for Milepæl 1: treningsplassen.
+## Håndterer "Klikk for å spille", pausemeny med innstillinger, og visning
+## av sverdfart og treff.
+
+const SETTINGS_PATH := "user://innstillinger.cfg"
+
+@onready var player: Player = $Player
+@onready var dummy: TrainingDummy = $TrainingDummy
+
+var _overlay: Control
+var _settings_panel: Control
+var _hud: Control
+var _speed_bar: ProgressBar
+var _swing_label: Label
+var _stance_label: Label
+var _hit_label: Label
+var _sliders := {}
+
+
+func _ready() -> void:
+	_build_ui()
+	_load_settings()
+	dummy.hit_registered.connect(_on_hit)
+	player.sword.swing_started.connect(func(): _swing_label.visible = true)
+	player.sword.swing_ended.connect(func(): _swing_label.visible = false)
+	_set_playing(false)
+	if _demo_requested():
+		_start_demo()
+
+
+func _input(event: InputEvent) -> void:
+	# Musen må "fanges" av spillet. I nettleser må det skje rett etter et klikk.
+	if event is InputEventMouseButton and event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		if _overlay.visible and event.button_index == MOUSE_BUTTON_LEFT:
+			_set_playing(true)
+			get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("ui_cancel") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		_set_playing(false)
+
+
+func _notification(what: int) -> void:
+	# Hvis nettleseren slipper musen (f.eks. Esc), vis menyen igjen.
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and is_inside_tree() and _overlay and not _overlay.visible:
+		_set_playing(false)
+
+
+func _process(_delta: float) -> void:
+	if not _demo and not _overlay.visible and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not DisplayServer.get_name() == "headless":
+		_set_playing(false)
+	var s := player.sword
+	_speed_bar.max_value = s.max_swing_speed
+	_speed_bar.value = s.tip_speed
+	_speed_bar.modulate = Color(1, 0.35, 0.25) if s.tip_speed > s.swing_speed_threshold else Color(0.6, 0.8, 1.0)
+	_stance_label.text = "Stilling: %s" % s.current_stance
+
+
+# Demo-modus: legg til ?demo på slutten av nettadressen (eller start med
+# argumentet --demo). Da svinger spilleren sverdet automatisk, så du kan se
+# hvordan det ser ut f.eks. på telefonen, som ikke har mus.
+var _demo := false
+var _demo_time := 0.0
+
+
+func _demo_requested() -> bool:
+	if "--demo" in OS.get_cmdline_user_args():
+		return true
+	if OS.has_feature("web"):
+		var search = JavaScriptBridge.eval("window.location.search", true)
+		return search is String and "demo" in search
+	return false
+
+
+func _start_demo() -> void:
+	_demo = true
+	_overlay.visible = false
+	_hud.visible = true
+	player.position = dummy.position + Vector3(0, 0, 1.5)
+
+
+func _physics_process(delta: float) -> void:
+	if not _demo:
+		return
+	# Veksler mellom rolige bevegelser og raske hugg i forskjellige retninger.
+	_demo_time += delta
+	var sword := player.sword
+	var phase := fmod(_demo_time, 6.0)
+	if phase < 1.5:
+		sword.aim = sword.aim.lerp(Vector2(0.9, 0.4), delta * 3.0)
+	elif phase < 1.8:
+		sword.aim = sword.aim.move_toward(Vector2(-0.9, 0.1), delta * 8.0)
+	elif phase < 3.3:
+		sword.aim = sword.aim.lerp(Vector2(0.0, 0.95), delta * 3.0)
+	elif phase < 3.6:
+		sword.aim = sword.aim.move_toward(Vector2(0.1, -0.7), delta * 8.0)
+	elif phase < 5.0:
+		sword.aim = sword.aim.lerp(Vector2(-0.8, -0.3), delta * 3.0)
+	else:
+		sword.aim = sword.aim.move_toward(Vector2(0.8, 0.6), delta * 6.0)
+
+
+func _set_playing(on: bool) -> void:
+	_overlay.visible = not on
+	_hud.visible = on
+	player.set_input_enabled(on)
+	if DisplayServer.get_name() == "headless":
+		return
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if on else Input.MOUSE_MODE_VISIBLE
+
+
+func _on_hit(info: Dictionary) -> void:
+	var kind := "KRAFTIG HUGG" if info.damage >= TrainingDummy.HARD_HIT else "Hugg"
+	_hit_label.text = "%s: %d skade (fart %.1f m/s)\nTotalt: %d skade på %d treff" % [
+		kind, roundi(info.damage), info.speed, roundi(dummy.total_damage), dummy.hit_count]
+
+
+# ---------------------------------------------------------------- UI ---------
+
+func _build_ui() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+
+	# HUD (vises mens du spiller)
+	_hud = VBoxContainer.new()
+	_hud.position = Vector2(20, 20)
+	_hud.custom_minimum_size = Vector2(340, 0)
+	layer.add_child(_hud)
+	var title := Label.new()
+	title.text = "Sverdfart"
+	_hud.add_child(title)
+	_speed_bar = ProgressBar.new()
+	_speed_bar.show_percentage = false
+	_speed_bar.custom_minimum_size = Vector2(320, 18)
+	_hud.add_child(_speed_bar)
+	_stance_label = Label.new()
+	_hud.add_child(_stance_label)
+	_hit_label = Label.new()
+	_hit_label.text = "Hugg treningsdukka!"
+	_hud.add_child(_hit_label)
+	_swing_label = Label.new()
+	_swing_label.text = "HUGG!"
+	_swing_label.add_theme_font_size_override("font_size", 40)
+	_swing_label.add_theme_color_override("font_color", Color(1, 0.35, 0.25))
+	_swing_label.visible = false
+	_hud.add_child(_swing_label)
+
+	var esc := Label.new()
+	esc.text = "Esc = meny og innstillinger"
+	esc.modulate = Color(1, 1, 1, 0.6)
+	_hud.add_child(esc)
+
+	# Meny / "Klikk for å spille"
+	_overlay = ColorRect.new()
+	(_overlay as ColorRect).color = Color(0, 0, 0, 0.55)
+	_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(_overlay)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_overlay.add_child(center)
+	var box := VBoxContainer.new()
+	box.custom_minimum_size = Vector2(460, 0)
+	box.add_theme_constant_override("separation", 10)
+	center.add_child(box)
+
+	var big := Label.new()
+	big.text = "Klikk for å spille"
+	big.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	big.add_theme_font_size_override("font_size", 44)
+	box.add_child(big)
+	var help := Label.new()
+	help.text = "Beveg musen rolig for å flytte sverdet.\nBeveg musen raskt for å hugge.\nWASD = gå · Shift = løp · Q/E eller høyre museknapp = snu\nEsc = denne menyen"
+	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(help)
+
+	_settings_panel = VBoxContainer.new()
+	box.add_child(_settings_panel)
+	var st := Label.new()
+	st.text = "\nInnstillinger"
+	st.add_theme_font_size_override("font_size", 24)
+	_settings_panel.add_child(st)
+	_add_slider("mouse_sensitivity", "Musefølsomhet", 0.001, 0.01, 0.0005)
+	_add_slider("swing_speed_threshold", "Hugg-terskel (hvor fort du må svinge)", 2.0, 14.0, 0.5)
+	_add_slider("max_swing_speed", "Fart for full skade", 8.0, 30.0, 1.0)
+	_add_slider("follow_sharpness", "Hvor stramt sverdet følger musen", 4.0, 40.0, 1.0)
+
+	var reset := Button.new()
+	reset.text = "Nullstill skade-teller"
+	reset.pressed.connect(func():
+		dummy.reset_stats()
+		_hit_label.text = "Hugg treningsdukka!")
+	_settings_panel.add_child(reset)
+
+
+func _add_slider(prop: String, text: String, min_v: float, max_v: float, step: float) -> void:
+	var row := HBoxContainer.new()
+	var label := Label.new()
+	label.custom_minimum_size = Vector2(300, 0)
+	row.add_child(label)
+	var slider := HSlider.new()
+	slider.min_value = min_v
+	slider.max_value = max_v
+	slider.step = step
+	slider.custom_minimum_size = Vector2(160, 0)
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.value = player.sword.get(prop)
+	row.add_child(slider)
+	_settings_panel.add_child(row)
+	var update := func(v: float):
+		player.sword.set(prop, v)
+		label.text = "%s: %s" % [text, String.num(v, 4)]
+		_save_settings()
+	slider.value_changed.connect(update)
+	label.text = "%s: %s" % [text, String.num(slider.value, 4)]
+	_sliders[prop] = slider
+
+
+func _save_settings() -> void:
+	var cfg := ConfigFile.new()
+	for prop in _sliders:
+		cfg.set_value("sverd", prop, player.sword.get(prop))
+	cfg.save(SETTINGS_PATH)
+
+
+func _load_settings() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(SETTINGS_PATH) != OK:
+		return
+	for prop in _sliders:
+		if cfg.has_section_key("sverd", prop):
+			_sliders[prop].value = cfg.get_value("sverd", prop)
