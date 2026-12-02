@@ -139,6 +139,12 @@ func set_live_shoulder(local_pos: Vector3, world_pos: Vector3) -> void:
 
 ## Flytter det fysiske sverdet rett til målet (brukes ved start og teleport).
 func reset_blade() -> void:
+	_hand_vel = Vector3.ZERO
+	swinging = false
+	_low_speed_time = 0.0
+	_peak_speed = 0.0
+	_hit_this_swing.clear()
+	_hit_cooldowns.clear()
 	_update_target(0.0)
 	blade.global_transform = global_transform * _target
 	blade.linear_velocity = Vector3.ZERO
@@ -151,7 +157,6 @@ func reset_blade() -> void:
 	_prev_global = _blade_points_global()
 	_prev_active_tip = _active_tip_local
 	_prev_target_hand = _target.origin
-	_hand_vel = Vector3.ZERO
 
 
 func _input(event: InputEvent) -> void:
@@ -445,12 +450,6 @@ func _drive_blade(delta: float) -> void:
 	var lag := (goal.origin - blade.global_position).length()
 	var tip_lag := ((goal.origin + goal.basis.y * blade_length) - (cur.origin + cur.basis.y * blade_length)).length()
 	is_blocked = not swinging and (lag > 0.045 or tip_lag > 0.09)
-
-	# Mykt bånd mellom mus og sverd når sverdet presses rolig mot en vegg/dukke.
-	if is_blocked and attack_held and lag > 0.06:
-		var actual := to_local(blade.global_position)
-		var actual_aim := _aim_for_hand(actual)
-		aim = (actual_aim + (aim - actual_aim).limit_length(0.08)).limit_length(1.0)
 
 
 func _handle_contacts(delta: float) -> void:
