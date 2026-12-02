@@ -57,6 +57,14 @@ func _ready() -> void:
 	_warm_up_effects()
 	if _demo_requested():
 		_start_demo()
+		return
+	# La spillet gå noen få bilder før det settes på pause bak menyen, så
+	# kameraet og figuren rekker å komme på plass.
+	get_tree().paused = false
+	for i in 12:
+		await get_tree().physics_frame
+	if _overlay.visible:
+		get_tree().paused = true
 
 
 ## Fanger opp Esc-tasten også mens spillet står på pause (menyen er åpen).
@@ -553,7 +561,7 @@ func _build_ui() -> void:
 	_overlay.add_child(center)
 	var box := VBoxContainer.new()
 	box.custom_minimum_size = Vector2(460, 0)
-	box.add_theme_constant_override("separation", 10)
+	box.add_theme_constant_override("separation", 6)
 	center.add_child(box)
 
 	var game_title := Label.new()
@@ -569,14 +577,14 @@ func _build_ui() -> void:
 	_play_button.pressed.connect(func(): _set_playing(true))
 	box.add_child(_play_button)
 	var help := Label.new()
-	help.text = "Musen styrer kameraet.\nHold venstre museknapp for å styre sverdet:\nrolig = flytte sverdet, raskt = hugge.\nWASD = gå · Shift = løp · Esc = åpne og lukke menyen\nGoblins kommer mot deg. Harde hugg kan kappe av armer, bein og hode."
+	help.text = "Musen styrer kameraet. Hold venstre museknapp for å styre sverdet:\nrolig = flytte sverdet, raskt = hugge.\nWASD = gå · Shift = løp · Esc = åpne og lukke menyen\nGoblins kommer mot deg. Harde hugg kan kappe av armer, bein og hode."
 	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(help)
 
 	_settings_panel = VBoxContainer.new()
 	box.add_child(_settings_panel)
 	var st := Label.new()
-	st.text = "\nInnstillinger"
+	st.text = "Innstillinger"
 	st.add_theme_font_size_override("font_size", 24)
 	_settings_panel.add_child(st)
 	_add_slider("mouse_sensitivity", "Musefølsomhet", 0.001, 0.01, 0.0005)
