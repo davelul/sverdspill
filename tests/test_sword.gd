@@ -19,6 +19,7 @@ func _run() -> void:
 	# Still spilleren opp rett foran dukka (dukka står i origo).
 	game.player.position = Vector3(0, 0, 1.25)
 	await _frames(10)
+	game.spawn_enabled = false  # ingen goblins som forstyrrer sverdtesten
 	game._set_playing(true)
 	var dummy: TrainingDummy = game.dummy
 	var sword: SwordController = game.player.sword

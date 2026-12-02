@@ -8,7 +8,18 @@ extends CharacterBody3D
 ## - Hold venstre museknapp: Half Sword-modus. Musen styrer sverdet direkte uten at
 ##   kameraet slåss mot svingen.
 
+signal health_changed(health: float, max_health: float)
+signal hurt(amount: float)
+signal died
+
 const HERO_MODEL_PATH := "res://assets/models/helt_01.glb"
+
+## Hvor mye liv helten har.
+@export var max_health := 100.0
+## Etter så mange sekunder uten å bli truffet begynner livet å komme tilbake.
+@export var regen_delay := 6.0
+## Hvor mye liv som kommer tilbake per sekund.
+@export var regen_per_second := 4.0
 
 ## Farten (m/s) der gå- og løpe-animasjonen passer med bakken.
 @export var walk_anim_speed := 2.4
@@ -50,6 +61,10 @@ const HERO_MODEL_PATH := "res://assets/models/helt_01.glb"
 @export var pitch_min_deg := -65.0
 @export var pitch_max_deg := 35.0
 
+var health := 100.0
+var dead := false
+var _since_hurt := 99.0
+
 var camera_pitch := 0.0
 ## Verdens-vinkelen (yaw) beina/hoftene faktisk står i akkurat nå.
 var legs_world_yaw := 0.0
@@ -61,6 +76,8 @@ var _rig: HeroRig
 var _anim_tree: AnimationTree
 var _legs_yaw := 0.0
 var _turn_step_blend := 0.0
+## 0 = står oppreist, 1 = ligger på bakken (død).
+var _fall := 0.0
 ## Brukes av demo-modus til å la figuren gå av seg selv (x = sidelengs, y = framover).
 var auto_move := Vector2.ZERO
 var _yaw_todo := 0.0
@@ -82,6 +99,7 @@ var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 
 
 func _ready() -> void:
+	health = max_health
 	camera_pitch = camera_arm.rotation.x
 	legs_world_yaw = global_rotation.y
 	_setup_model()
@@ -210,7 +228,8 @@ func _update_model(delta: float) -> void:
 			_turn_step_blend = lerpf(_turn_step_blend, 0.0, 1.0 - exp(-10.0 * delta))
 
 	_legs_yaw = angle_difference(facing_yaw, legs_world_yaw)
-	_model.rotation.y = PI + _legs_yaw
+	_model.rotation = Vector3(_fall * PI * 0.5, PI + _legs_yaw, 0.0)
+	_model.position.y = _fall * 0.12
 
 	if _anim_tree:
 		var anim_speed := speed
@@ -311,6 +330,35 @@ func _share_axis(d: float, a: float, base: float) -> float:
 	return base
 
 
+## Helten blir truffet. "from" er hvor slaget kom fra (verdens-koordinater).
+func take_damage(amount: float, _from: Vector3 = Vector3.ZERO) -> void:
+	if dead or amount <= 0.0:
+		return
+	health = maxf(health - amount, 0.0)
+	_since_hurt = 0.0
+	add_shake(0.7)
+	hurt.emit(amount)
+	health_changed.emit(health, max_health)
+	if health <= 0.0:
+		dead = true
+		sword.attack_held = false
+		died.emit()
+		# Helten faller bakover.
+		if _model:
+			var tw := create_tween()
+			tw.tween_property(self, "_fall", 1.0, 0.6).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+
+
+## Gir helten fullt liv igjen og reiser den opp (brukes av "Prøv igjen").
+func revive() -> void:
+	dead = false
+	health = max_health
+	_since_hurt = 99.0
+	_fall = 0.0
+	velocity = Vector3.ZERO
+	health_changed.emit(health, max_health)
+
+
 ## Rister kameraet (brukes når et hugg treffer). styrke 0..1.
 func add_shake(strength: float) -> void:
 	_shake = minf(_shake + strength, 1.0)
@@ -350,13 +398,19 @@ func _physics_process(delta: float) -> void:
 	_lean = _lean.lerp(target_lean, 1.0 - exp(-6.0 * delta))
 	camera_arm.rotation = Vector3(camera_pitch + _lean.y, -_lean.x, 0.0)
 
+	# Livet kommer sakte tilbake når helten ikke har blitt truffet på en stund.
+	_since_hurt += delta
+	if not dead and health < max_health and _since_hurt > regen_delay:
+		health = minf(health + regen_per_second * delta, max_health)
+		health_changed.emit(health, max_health)
+
 	var input := Vector2.ZERO
-	if input_enabled:
+	if input_enabled and not dead:
 		input = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 		var turn := Input.get_axis("turn_right", "turn_left")
 		rotate_y(turn * turn_speed_keys * delta)
 
-	if auto_move != Vector2.ZERO:
+	if auto_move != Vector2.ZERO and not dead:
 		input = Vector2(auto_move.x, -auto_move.y)
 	var speed := sprint_speed if input_enabled and Input.is_action_pressed("sprint") else walk_speed
 	var dir := (transform.basis * Vector3(input.x, 0, input.y))

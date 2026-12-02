@@ -1,0 +1,16 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/goblin.gd" id="1_goblin"]
+
+[sub_resource type="CapsuleShape3D" id="body_shape"]
+radius = 0.24
+height = 1.15
+
+[node name="Goblin" type="CharacterBody3D"]
+collision_layer = 32
+collision_mask = 43
+script = ExtResource("1_goblin")
+
+[node name="Shape" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.575, 0)
+shape = SubResource("body_shape")

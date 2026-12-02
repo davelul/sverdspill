@@ -101,7 +101,8 @@ func _spawn_number(info: Dictionary) -> Node3D:
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.no_depth_test = true
 	label.pixel_size = 0.004
-	get_tree().current_scene.add_child(label)
+	var scene := get_tree().current_scene
+	(scene if scene else get_parent()).add_child(label)
 	label.global_position = info.point + Vector3.UP * 0.2
 	var tw := label.create_tween().set_parallel()
 	tw.tween_property(label, "global_position", label.global_position + Vector3.UP * 0.8, 1.0)

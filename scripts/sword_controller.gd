@@ -32,10 +32,10 @@ const SWORD_MODEL_PATH := "res://assets/models/sverd_01.glb"
 @export var min_damage := 6.0
 @export var max_damage := 42.0
 @export var blade_length := 1.0
-## Hva et hugg kan treffe (treffsoner).
-@export_flags_3d_physics var hurtbox_mask := 4
-## Hva det fysiske sverdet kolliderer med (verden + treffsoner + løse ting).
-@export_flags_3d_physics var block_mask := 13
+## Hva et hugg kan treffe (treffsoner på dukker og monstre).
+@export_flags_3d_physics var hurtbox_mask := 68
+## Hva det fysiske sverdet kolliderer med (verden + treffsoner + løse ting + monstre).
+@export_flags_3d_physics var block_mask := 77
 ## Sverdets vekt i kg. Tyngre sverd gir mer tyngde og dytter hardere.
 @export var blade_mass := 2.2
 ## Maks fart det fysiske sverdet kan bevege seg med (m/s).
@@ -525,7 +525,8 @@ func _sweep(from_pts: PackedVector3Array, to_pts: PackedVector3Array) -> void:
 
 
 func _register_swing_hit(collider: Object, point: Vector3, normal: Vector3, direction: Vector3, along: float) -> void:
-	var id := collider.get_instance_id()
+	# Alle treffsonene på ett monster teller som samme mål (ett hugg = ett treff).
+	var id: int = collider.hit_group_id() if collider.has_method("hit_group_id") else collider.get_instance_id()
 	if _hit_this_swing.has(id) or _hit_cooldowns.has(id):
 		return
 	_hit_this_swing[id] = true

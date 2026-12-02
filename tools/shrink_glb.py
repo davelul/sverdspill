@@ -5,6 +5,8 @@ Meshy lager teksturer på 4096 x 4096, som gjør filene på over 40 MB.
 Spillet bruker uansett maks 1024, så dette sparer plass og nedlastingstid.
 
 Bruk:  python3 tools/shrink_glb.py assets/models/helt_01.glb [flere filer ...]
+       python3 tools/shrink_glb.py --max 512 assets/models/goblin_hode.glb
+       (--max 512 passer for små ting som løse kroppsdeler)
 Krever Pillow (pip install pillow).
 """
 import io
@@ -77,5 +79,9 @@ def shrink(path: str) -> None:
 
 
 if __name__ == "__main__":
-    for p in sys.argv[1:]:
+    args = sys.argv[1:]
+    if len(args) >= 2 and args[0] == "--max":
+        MAX_SIZE = int(args[1])
+        args = args[2:]
+    for p in args:
         shrink(p)
