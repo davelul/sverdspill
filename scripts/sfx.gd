@@ -65,6 +65,16 @@ func guard_ready() -> void:
 	_play(_guard, -22.0, randf_range(0.95, 1.08))
 
 
+## Lett fraspark-lyd ved hopp.
+func jump() -> void:
+	_play(_whoosh, -18.0, randf_range(1.25, 1.45))
+
+
+## Tungt, mykt nedslag når helten lander etter hopp. impact 0..1.
+func land(impact: float) -> void:
+	_play(_step, lerpf(-16.0, -7.0, impact), lerpf(0.82, 0.66, impact))
+
+
 func _play(stream: AudioStream, volume_db: float, pitch: float) -> void:
 	var p := _players[_next]
 	_next = (_next + 1) % _players.size()

@@ -25,12 +25,13 @@ func _run() -> void:
 	var sword: SwordController = game.player.sword
 	var player: Player = game.player
 
-	# 0) Uten venstre museknapp: kampklar vaktstilling tett inntil kroppen (bladet peker opp).
+	# 0) Uten venstre museknapp: to-hånds kampklar vaktstilling tett inntil kroppen (bladet peker opp).
 	await _frames(40)
 	var ready_blade_y: float = sword.blade.global_transform.basis.y.y
-	print("Kampklar vakt: stilling=%s, blad-opp=%.2f" % [sword.current_stance, ready_blade_y])
-	_check(sword.current_stance == "Kampklar", "Uten venstreklikk skal sverdet være i 'Kampklar'-stilling (fikk '%s')" % sword.current_stance)
+	print("Kampklar vakt: stilling=%s, blad-opp=%.2f, lengde=%.2f m" % [sword.current_stance, ready_blade_y, sword.blade_length])
+	_check(sword.current_stance.begins_with("Kampklar"), "Uten venstreklikk skal sverdet være i 'Kampklar'-stilling (fikk '%s')" % sword.current_stance)
 	_check(ready_blade_y > 0.5, "I kampklar stilling skal sverdbladet holdes oppover (fikk y=%.2f)" % ready_blade_y)
+	_check(sword.blade_length >= 1.25, "To-håndssverdet skal ha lengre rekkevidde (>= 1.25 m, fikk %.2f m)" % sword.blade_length)
 	_check(not sword.swinging, "Ingen hugg uten venstre museknapp")
 
 	# 1) Hold venstre museknapp: rolige bevegelser skal ikke gi hugg-treff.
@@ -174,6 +175,29 @@ func _run() -> void:
 	print("Laveste spiss-høyde (nøytralt kamera): %.2f m" % low_tip_y)
 	_check(low_tip_y < 0.35, "Lavt sikte skal nå ned mot goblin-bein (< 0.35 m, fikk %.2f m)" % low_tip_y)
 	_button(false)
+
+	# 12) Dukking (C / Ctrl): senker hoftene og kollisjonskapselen for å komme enda lavere.
+	var stand_h: float = (player.body_shape.shape as CapsuleShape3D).height
+	Input.action_press("crouch")
+	await _frames(45)
+	var crouch_h: float = (player.body_shape.shape as CapsuleShape3D).height
+	print("Dukking: kapsel-høyde %.2f m -> %.2f m, crouch=%.2f" % [stand_h, crouch_h, sword.crouch_amount()])
+	_check(player.is_crouching and crouch_h < stand_h - 0.3, "Dukking skal senke spilleren (%.2f -> %.2f)" % [stand_h, crouch_h])
+	Input.action_release("crouch")
+	await _frames(45)
+
+	# 13) Hopp, fall og landing (Space): spilleren letter fra bakken og lander mykt tilbake.
+	var y0 := player.global_position.y
+	var max_y := y0
+	Input.action_press("jump")
+	await physics_frame
+	Input.action_release("jump")
+	for i in 160:
+		await physics_frame
+		max_y = maxf(max_y, player.global_position.y)
+	print("Hopp: maks høyde=%.2f m, landet y=%.2f m, on_floor=%s" % [max_y - y0, player.global_position.y - y0, player.is_on_floor()])
+	_check(max_y > y0 + 0.5, "Hopp skal løfte helten over bakken (fikk %.2f m)" % (max_y - y0))
+	_check(player.is_on_floor(), "Helten skal lande tilbake på bakken etter hopp")
 
 	print("RESULTAT: ", "ALT OK" if failures == 0 else "%d FEIL" % failures)
 	quit(failures)

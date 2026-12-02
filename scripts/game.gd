@@ -3,7 +3,7 @@ extends Node3D
 ## Håndterer startmenyen (Spill-knapp), pausemeny med innstillinger, visning
 ## av liv, sverdfart og treff, goblins som dukker opp, og "Du døde"-skjermen.
 
-const SETTINGS_PATH := "user://innstillinger_v7.cfg"
+const SETTINGS_PATH := "user://innstillinger_v8.cfg"
 const GOBLIN_SCENE := preload("res://scenes/goblin.tscn")
 
 ## Slå av for å få være i fred med treningsdukka (brukes også av testene).
@@ -49,6 +49,8 @@ func _ready() -> void:
 	_sfx = Sfx.new()
 	add_child(_sfx)
 	player.footstep.connect(_sfx.footstep)
+	player.jumped.connect(_sfx.jump)
+	player.landed.connect(_sfx.land)
 	player.sword.guard_engaged.connect(_sfx.guard_ready)
 	dummy.hit_registered.connect(_on_hit)
 	player.sword.hit_landed.connect(_on_any_hit)
@@ -613,7 +615,7 @@ func _build_ui() -> void:
 	_play_button.pressed.connect(func(): _set_playing(true))
 	box.add_child(_play_button)
 	var help := Label.new()
-	help.text = "Musen styrer kameraet. Hold venstre museknapp for å styre sverdet:\nrolig = vakt, raskt = hugg. Se/dra ned for lave hugg mot goblin-bein!\nWASD = gå · Shift = løp · Esc = meny"
+	help.text = "Musen styrer kameraet. Hold venstre museknapp for to-håndshugg:\nrolig = vakt, raskt = hugg. Se/dra ned eller dukk for lave kutt!\nWASD = gå · Shift = løp · Space = hopp · Ctrl/C = dukk · Esc = meny"
 	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(help)
 
