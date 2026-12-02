@@ -74,11 +74,14 @@ var _demo_time := 0.0
 
 
 func _demo_requested() -> bool:
-	if "--demo" in OS.get_cmdline_user_args():
-		return true
+	return _url_has("demo") or "--demo" in OS.get_cmdline_user_args()
+
+
+## Sjekker om nettadressen inneholder et ord etter spørsmålstegnet (f.eks. ?demo).
+func _url_has(word: String) -> bool:
 	if OS.has_feature("web"):
 		var search = JavaScriptBridge.eval("window.location.search", true)
-		return search is String and "demo" in search
+		return search is String and word in search
 	return false
 
 
@@ -92,6 +95,15 @@ func _start_demo() -> void:
 	player.mouse_turn_share = 0.0
 	player.edge_turn_strength = 0.0
 	player.sword.reset_blade.call_deferred()
+	# ?demo&front viser figuren forfra, ?demo&side fra siden (for å sjekke animasjoner).
+	if _url_has("front") or _url_has("side"):
+		player.position = Vector3(4, 0, 6)
+		var cam := Camera3D.new()
+		player.add_child(cam)
+		cam.position = Vector3(0.5, 1.5, -2.6) if _url_has("front") else Vector3(2.8, 1.4, -0.3)
+		cam.look_at(player.global_position + Vector3(0, 1.2, -0.3))
+		cam.current = true
+		_aim_ui.camera = cam
 
 
 func _physics_process(delta: float) -> void:
@@ -100,7 +112,21 @@ func _physics_process(delta: float) -> void:
 	# Veksler mellom rolige bevegelser og raske hugg i forskjellige retninger.
 	_demo_time += delta
 	var sword := player.sword
+	# Annenhver runde går figuren rundt (fram, sidelengs og bakover) med sverdet i ro.
+	var walking := fmod(_demo_time, 12.0) >= 6.0
 	var phase := fmod(_demo_time, 6.0)
+	sword.attack_held = not walking
+	if walking:
+		if phase < 1.5:
+			player.auto_move = Vector2(1, 0)
+		elif phase < 3.0:
+			player.auto_move = Vector2(0, -1)
+		elif phase < 4.5:
+			player.auto_move = Vector2(-1, 0)
+		else:
+			player.auto_move = Vector2(0, 1)
+		return
+	player.auto_move = Vector2.ZERO
 	if phase < 1.5:
 		sword.aim = sword.aim.lerp(Vector2(0.9, 0.4), delta * 3.0)
 	elif phase < 1.8:

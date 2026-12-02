@@ -35,7 +35,7 @@ const SWORD_MODEL_PATH := "res://assets/models/sverd_01.glb"
 ## Hvor lenge musen må være i ro før sverdet glir mot nærmeste stilling.
 @export var stance_idle_time := 0.35
 @export var stance_pull := 2.5
-@export var blade_length := 1.2
+@export var blade_length := 1.0
 ## Hva et hugg kan treffe (treffsoner).
 @export_flags_3d_physics var hurtbox_mask := 4
 ## Hva det fysiske sverdet stopper mot ved rolige bevegelser
@@ -49,12 +49,20 @@ const SWORD_MODEL_PATH := "res://assets/models/sverd_01.glb"
 @export var max_blade_speed := 45.0
 
 ## Skulderens plassering i forhold til spilleren (høyre skulder).
-@export var shoulder := Vector3(0.28, 1.4, -0.05)
-## Hvor langt fram hånden er når armen er midt foran.
-@export var reach := 0.6
-## Hvor langt hånden kan gå til sidene og opp/ned.
-@export var range_x := 0.8
-@export var range_y := 0.7
+## Settes automatisk fra heltemodellen når den finnes.
+@export var shoulder := Vector3(0.17, 1.38, 0.0)
+## Hvor langt hånden er fra skulderen når armen er bøyd (midt foran) og strukket.
+@export var reach_bent := 0.34
+@export var reach_straight := 0.45
+## Hvor langt armen kan svinge til høyre/venstre og opp/ned (grader).
+@export var arm_right_deg := 60.0
+@export var arm_left_deg := 45.0
+@export var arm_up_deg := 60.0
+@export var arm_down_deg := 50.0
+## Hvor langt under bladets feste hånden holder rundt grepet (meter).
+@export var grip_offset := 0.07
+## Hvor mye overkroppen vrir seg med sverdet (grader).
+@export var torso_twist_deg := 30.0
 
 ## Faste stillinger (stances) sverdet glir mot når musen er i ro.
 ## x: venstre(-)/høyre(+), y: ned(-)/opp(+).
@@ -87,6 +95,7 @@ var _hand := Vector2(0.15, 0.0)
 var _idle := 0.0
 var _mouse_moved := false
 var _target := Transform3D.IDENTITY
+var _prev_rig_xf := Transform3D.IDENTITY
 var _prev_target_tip := Vector3.ZERO
 var _prev_target_hand := Vector3.ZERO
 var _prev_global := PackedVector3Array()
@@ -116,6 +125,7 @@ func reset_blade() -> void:
 	blade.linear_velocity = Vector3.ZERO
 	blade.angular_velocity = Vector3.ZERO
 	blade.reset_physics_interpolation()
+	_prev_rig_xf = global_transform
 	_trail_pts.clear()
 	_prev_global = _blade_points_global()
 	_prev_target_tip = _target_tip()
@@ -208,17 +218,43 @@ func _update_stance(delta: float) -> void:
 		aim = aim.lerp(STANCES[best], 1.0 - exp(-stance_pull * delta))
 
 
+## Hvor mye overkroppen er vridd (radianer, positiv = mot venstre) for et sikte.
+func torso_twist_for(h: Vector2) -> float:
+	return -deg_to_rad(torso_twist_deg) * clampf(h.x, -1.0, 1.0)
+
+
+## Overkroppens vridning akkurat nå (brukes av figuren).
+func torso_twist() -> float:
+	return torso_twist_for(_hand)
+
+
+## Hånden beveger seg på en kuleflate rundt skulderen, så armen alltid rekker
+## fram. Overkroppen vrir seg med, og det flytter skulderen litt.
 func _hand_position(h: Vector2) -> Vector3:
-	var depth := reach + 0.15 * (1.0 - h.length())
-	# Siktet midt på (x = 0) betyr hånden rett foran brystet, ikke foran skulderen.
-	return Vector3(h.x * range_x, shoulder.y + h.y * range_y, shoulder.z - depth)
+	var sh := Basis(Vector3.UP, torso_twist_for(h)) * Vector3(shoulder.x, 0.0, shoulder.z) + Vector3(0.0, shoulder.y, 0.0)
+	var side := deg_to_rad((arm_right_deg if h.x >= 0.0 else arm_left_deg) + torso_twist_deg) * h.x
+	var up := deg_to_rad(arm_up_deg if h.y >= 0.0 else arm_down_deg) * h.y
+	var radius := lerpf(reach_bent, reach_straight, clampf(h.length(), 0.0, 1.0))
+	var dir := Vector3(sin(side) * cos(up), sin(up), -cos(side) * cos(up))
+	return sh + dir * radius
+
+
+## Omtrent hvilket sikte som gir en bestemt håndposisjon (motsatt av _hand_position).
+func _aim_for_hand(pos: Vector3) -> Vector2:
+	var d := pos - shoulder
+	var side := atan2(d.x, -d.z)
+	var up := asin(clampf(d.y / maxf(d.length(), 0.001), -1.0, 1.0))
+	return Vector2(
+		side / deg_to_rad((arm_right_deg if side >= 0.0 else arm_left_deg) + torso_twist_deg),
+		up / deg_to_rad(arm_up_deg if up >= 0.0 else arm_down_deg))
 
 
 ## Regner ut hvor sverdet SKAL være (i spillerens rom), ut fra siktet.
 func _update_target(delta: float) -> void:
 	var hand := _hand_position(_hand)
 	# Bladet peker bort fra brystet, gjennom hånden, litt oppover.
-	var pivot := Vector3(0.0, 1.3, 0.35)
+	# Bladet peker litt innover, så spissen havner midt foran deg når siktet er i midten.
+	var pivot := Vector3(shoulder.x * 1.6, shoulder.y - 0.18, 0.3)
 	var blade_dir := ((hand - pivot).normalized() + Vector3.UP * 0.12).normalized()
 
 	# Eggen vendes i bevegelsesretningen, så sverdet "skjærer" riktig vei.
@@ -254,17 +290,27 @@ func _drive_blade(delta: float) -> void:
 	if blade.global_position.distance_to(goal.origin) > 1.5:
 		reset_blade()
 	var cur := blade.global_transform
+	# Sverdet bæres med av kroppen: når du går eller snur deg, får sverdet samme
+	# bevegelse "gratis", og henger ikke etter.
+	var carry := global_transform * _prev_rig_xf.affine_inverse()
+	_prev_rig_xf = global_transform
+	var carry_lin := (carry * cur.origin - cur.origin) / delta
+	var carry_q := carry.basis.orthonormalized().get_rotation_quaternion()
+	var carry_angle := carry_q.get_angle()
+	if carry_angle > PI:
+		carry_angle -= TAU
+	var carry_ang := (carry_q.get_axis() * carry_angle / delta) if absf(carry_angle) > 0.00001 else Vector3.ZERO
 	# Utenfor hugg tar sverdet igjen hånden rolig (ikke med et rykk) når det slipper.
 	var speed_cap := max_blade_speed if swinging else clampf(tip_speed * 1.5 + 2.5, 2.5, max_blade_speed)
 	var gain := 1.0 if swinging else 0.6
-	blade.linear_velocity = ((goal.origin - cur.origin) * gain / delta).limit_length(speed_cap)
+	blade.linear_velocity = carry_lin + ((goal.origin - cur.origin) * gain / delta).limit_length(speed_cap)
 	var q := (goal.basis.orthonormalized() * cur.basis.orthonormalized().inverse()).get_rotation_quaternion()
 	var angle := q.get_angle()
 	if angle > PI:
 		angle -= TAU
 	var axis := q.get_axis() if absf(angle) > 0.0001 else Vector3.UP
 	var ang_cap := 60.0 if swinging else clampf(tip_speed * 2.0 + 4.0, 4.0, 60.0)
-	blade.angular_velocity = (axis * angle * gain / delta).limit_length(ang_cap)
+	blade.angular_velocity = carry_ang + (axis * angle * gain / delta).limit_length(ang_cap)
 
 	# Hvor langt det fysiske sverdet henger etter der du styrer det.
 	var lag := (goal.origin - cur.origin).length()
@@ -275,7 +321,7 @@ func _drive_blade(delta: float) -> void:
 	# langt av gårde, ellers ville sverdet smelle gjennom når det slipper.
 	if is_blocked and lag > 0.05:
 		var actual := to_local(cur.origin)
-		var actual_aim := Vector2(actual.x / range_x, (actual.y - shoulder.y) / range_y)
+		var actual_aim := _aim_for_hand(actual)
 		aim = (actual_aim + (aim - actual_aim).limit_length(0.06)).limit_length(1.0)
 
 

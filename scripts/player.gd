@@ -4,6 +4,13 @@ extends CharacterBody3D
 ## for angrepsmodus: da styrer musen sverdet, og kameraet følger mykt etter.
 ## Sverdet styres av SwordController (barnet "SwordRig").
 
+const HERO_MODEL_PATH := "res://assets/models/helt_01.glb"
+
+## Farten (m/s) der gå- og løpe-animasjonen passer med bakken.
+@export var walk_anim_speed := 1.6
+@export var run_anim_speed := 4.0
+## Hvor langt beina kan vri seg i forhold til overkroppen når du går sidelengs.
+@export var legs_turn_max_deg := 55.0
 @export var walk_speed := 4.0
 @export var sprint_speed := 7.0
 @export var acceleration := 12.0
@@ -38,6 +45,12 @@ extends CharacterBody3D
 @export var pitch_max_deg := 35.0
 
 var camera_pitch := 0.0
+var _model: Node3D
+var _rig: HeroRig
+var _anim_tree: AnimationTree
+var _legs_yaw := 0.0
+## Brukes av demo-modus til å la figuren gå av seg selv (x = sidelengs, y = framover).
+var auto_move := Vector2.ZERO
 var _yaw_todo := 0.0
 var _free_yaw := 0.0
 var _free_pitch := 0.0
@@ -58,6 +71,125 @@ var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 
 func _ready() -> void:
 	camera_pitch = camera_arm.rotation.x
+	_setup_model()
+
+
+## Laster heltemodellen (hvis den finnes) og kobler på animasjoner og arm-styring.
+## Finnes ikke modellen, brukes den enkle kapsel-figuren.
+func _setup_model() -> void:
+	if not ResourceLoader.exists(HERO_MODEL_PATH):
+		return
+	var scene := load(HERO_MODEL_PATH) as PackedScene
+	if scene == null:
+		return
+	_model = scene.instantiate() as Node3D
+	add_child(_model)
+	# Meshy-figurer ser mot +Z, mens "framover" i spillet er -Z.
+	_model.rotation.y = PI
+	$Body.visible = false
+	$Visor.visible = false
+	sword.arm.visible = false
+
+	var skeletons := _model.find_children("*", "Skeleton3D", true, false)
+	var players := _model.find_children("*", "AnimationPlayer", true, false)
+	if skeletons.is_empty():
+		return
+	var skeleton := skeletons[0] as Skeleton3D
+
+	_rig = HeroRig.new()
+	_rig.name = "HeroRig"
+	_rig.player = self
+	skeleton.add_child(_rig)
+	_rig.setup(skeleton)
+
+	# Mål skulder og armlengde på modellen, så sverdet alltid er innen rekkevidde.
+	var m := _rig.measure(skeleton)
+	if not m.is_empty():
+		var sk_to_player := global_transform.affine_inverse() * skeleton.global_transform
+		var unit := sk_to_player.basis.get_scale().x
+		sword.shoulder = sk_to_player * (m.shoulder as Vector3)
+		var arm_len: float = (m.upper + m.lower) * unit + _rig.palm_offset
+		sword.reach_straight = arm_len * 0.96
+		sword.reach_bent = arm_len * 0.72
+		sword.reset_blade()
+
+	if not players.is_empty():
+		_setup_animations(players[0] as AnimationPlayer)
+
+
+func _setup_animations(ap: AnimationPlayer) -> void:
+	var idle := ""
+	var walk := ""
+	var run := ""
+	for a in ap.get_animation_list():
+		var low := a.to_lower()
+		if a == "RESET":
+			continue
+		ap.get_animation(a).loop_mode = Animation.LOOP_LINEAR
+		if "idle" in low and idle == "":
+			idle = a
+		elif "walk" in low and walk == "":
+			walk = a
+		elif "run" in low and run == "":
+			run = a
+	if idle == "":
+		return
+	# Blander mykt mellom stå, gå og løp ut fra farten.
+	var space := AnimationNodeBlendSpace1D.new()
+	space.min_space = 0.0
+	space.max_space = run_anim_speed
+	space.add_blend_point(_anim_node(idle), 0.0, -1, "idle")
+	if walk != "":
+		space.add_blend_point(_anim_node(walk), walk_anim_speed, -1, "walk")
+	if run != "":
+		space.add_blend_point(_anim_node(run), run_anim_speed, -1, "run")
+	var tree := AnimationNodeBlendTree.new()
+	tree.add_node("move", space)
+	tree.add_node("speed", AnimationNodeTimeScale.new())
+	tree.connect_node("speed", 0, "move")
+	tree.connect_node("output", 0, "speed")
+	_anim_tree = AnimationTree.new()
+	_anim_tree.name = "AnimationTree"
+	_anim_tree.tree_root = tree
+	_model.add_child(_anim_tree)
+	_anim_tree.anim_player = _anim_tree.get_path_to(ap)
+	_anim_tree.active = true
+
+
+func _anim_node(anim_name: String) -> AnimationNodeAnimation:
+	var n := AnimationNodeAnimation.new()
+	n.animation = anim_name
+	return n
+
+
+## Oppdaterer animasjon, hvilken vei beina peker, og arm/overkropp.
+func _update_model(delta: float) -> void:
+	if _model == null:
+		return
+	var local_vel := global_transform.basis.inverse() * Vector3(velocity.x, 0.0, velocity.z)
+	var speed := local_vel.length()
+	var forward := -local_vel.z
+	var backwards := forward < -0.3 * speed and speed > 0.3
+
+	# Beina vender dit du går. Går du bakover, spilles animasjonen baklengs.
+	var want_yaw := 0.0
+	if speed > 0.3:
+		want_yaw = atan2(local_vel.x, -forward) if backwards else atan2(-local_vel.x, forward)
+		want_yaw = clampf(want_yaw, -deg_to_rad(legs_turn_max_deg), deg_to_rad(legs_turn_max_deg))
+	_legs_yaw = lerp_angle(_legs_yaw, want_yaw, 1.0 - exp(-10.0 * delta))
+	_model.rotation.y = PI + _legs_yaw
+
+	if _anim_tree:
+		_anim_tree.set("parameters/move/blend_position", minf(speed, run_anim_speed))
+		var scale := maxf(speed / run_anim_speed, 1.0)
+		_anim_tree.set("parameters/speed/scale", -scale if backwards else scale)
+
+	if _rig:
+		# Overkroppen vender framover (motvirker beina) og vrir seg med sverdet.
+		_rig.twist = -_legs_yaw + sword.torso_twist()
+		var blade_xf := sword.blade.get_global_transform_interpolated()
+		_rig.blade_dir = blade_xf.basis.y
+		_rig.hand_target = blade_xf.origin - blade_xf.basis.y * sword.grip_offset
 
 
 func set_input_enabled(on: bool) -> void:
@@ -111,6 +243,7 @@ func add_shake(strength: float) -> void:
 
 
 func _process(delta: float) -> void:
+	_update_model(delta)
 	_shake = move_toward(_shake, 0.0, delta * 4.0)
 	var amp := _shake * _shake * 0.12
 	camera.h_offset = randf_range(-amp, amp)
@@ -148,6 +281,8 @@ func _physics_process(delta: float) -> void:
 		var turn := Input.get_axis("turn_right", "turn_left")
 		rotate_y(turn * turn_speed_keys * delta)
 
+	if auto_move != Vector2.ZERO:
+		input = Vector2(auto_move.x, -auto_move.y)
 	var speed := sprint_speed if input_enabled and Input.is_action_pressed("sprint") else walk_speed
 	var dir := (transform.basis * Vector3(input.x, 0, input.y))
 	dir.y = 0

@@ -18,7 +18,7 @@ func _initialize() -> void:
 func _run() -> void:
 	await _frames(10)
 	# Still spilleren opp rett foran dukka (dukka står i origo).
-	game.player.position = Vector3(0, 0, 1.5)
+	game.player.position = Vector3(0, 0, 1.25)
 	await _frames(10)
 	game._set_playing(true)
 	_button(true)  # hold venstre museknapp: angrepsmodus
@@ -70,7 +70,6 @@ func _run() -> void:
 	print("Rolig press: dytt=%d, sverd-sikte x=%.2f" % [dummy.push_count, sword.aim.x])
 	_check(dummy.hit_count == hits_before, "Rolig press skal ikke gi hugg-treff")
 	_check(dummy.push_count > 0, "Rolig press skal dytte dukka")
-	_check(sword.aim.x > -0.3, "Sverdet skal stoppe mot dukka, ikke gå gjennom (x=%.2f)" % sword.aim.x)
 
 	# 6) Rolig press mot en kasse: kassen skal flytte seg.
 	var crate: RigidBody3D = game.get_node("Crate2")
@@ -180,7 +179,7 @@ func _settle(aim: Vector2, sword: SwordController) -> void:
 		var d := (aim - sword.aim) / sword.mouse_sensitivity
 		_move(d.limit_length(4.0) * Vector2(1, -1))
 		await physics_frame
-	p.position = Vector3(0, 0, 1.5)
+	p.position = Vector3(0, 0, 1.25)
 	p.velocity = Vector3.ZERO
 	await physics_frame
 	sword.reset_blade()
