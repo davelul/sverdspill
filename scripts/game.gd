@@ -1,9 +1,9 @@
 extends Node3D
 ## Hovedscenen for Milepæl 1: treningsplassen.
-## Håndterer "Klikk for å spille", pausemeny med innstillinger, og visning
+## Håndterer startmenyen (Spill-knapp), pausemeny med innstillinger, og visning
 ## av sverdfart og treff.
 
-const SETTINGS_PATH := "user://innstillinger_v2.cfg"
+const SETTINGS_PATH := "user://innstillinger_v3.cfg"
 
 @onready var player: Player = $Player
 @onready var dummy: TrainingDummy = $TrainingDummy
@@ -17,6 +17,7 @@ var _stance_label: Label
 var _hit_label: Label
 var _sliders := {}
 var _aim_ui: Control
+var _play_button: Button
 
 
 func _ready() -> void:
@@ -32,16 +33,10 @@ func _ready() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	# Musen må "fanges" av spillet. I nettleser må det skje rett etter et klikk.
-	if event is InputEventMouseButton and event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
-		# Klikk på innstillingene skal styre skyveknappene, ikke starte spillet.
-		if _settings_panel.get_global_rect().has_point(event.position):
-			return
-		if _overlay.visible and event.button_index == MOUSE_BUTTON_LEFT:
-			_set_playing(true)
-			get_viewport().set_input_as_handled()
-	elif event.is_action_pressed("ui_cancel") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		_set_playing(false)
+	# Esc åpner og lukker menyen.
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+		_set_playing(_overlay.visible)
+		get_viewport().set_input_as_handled()
 
 
 func _notification(what: int) -> void:
@@ -109,6 +104,8 @@ func _physics_process(delta: float) -> void:
 
 
 func _set_playing(on: bool) -> void:
+	if on and _play_button:
+		_play_button.text = "Fortsett"
 	_overlay.visible = not on
 	_hud.visible = on
 	if _aim_ui:
@@ -187,7 +184,7 @@ func _build_ui() -> void:
 	layer.add_child(aim_ui)
 	_aim_ui = aim_ui
 
-	# Meny / "Klikk for å spille"
+	# Meny med Spill-knapp og innstillinger
 	_overlay = ColorRect.new()
 	(_overlay as ColorRect).color = Color(0, 0, 0, 0.55)
 	_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -200,13 +197,20 @@ func _build_ui() -> void:
 	box.add_theme_constant_override("separation", 10)
 	center.add_child(box)
 
-	var big := Label.new()
-	big.text = "Klikk for å spille"
-	big.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	big.add_theme_font_size_override("font_size", 44)
-	box.add_child(big)
+	var game_title := Label.new()
+	game_title.text = "Sverdspill"
+	game_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	game_title.add_theme_font_size_override("font_size", 44)
+	box.add_child(game_title)
+	_play_button = Button.new()
+	_play_button.text = "Spill"
+	_play_button.custom_minimum_size = Vector2(0, 64)
+	_play_button.add_theme_font_size_override("font_size", 32)
+	# Musen fanges i selve klikket (nettleseren krever det).
+	_play_button.pressed.connect(func(): _set_playing(true))
+	box.add_child(_play_button)
 	var help := Label.new()
-	help.text = "Beveg musen rolig for å flytte sverdet.\nBeveg musen raskt for å hugge.\nWASD = gå · Shift = løp · Q/E eller høyre museknapp = snu\nEsc = denne menyen"
+	help.text = "Beveg musen rolig for å flytte sverdet.\nBeveg musen raskt for å hugge.\nWASD = gå · Shift = løp · Q/E eller høyre museknapp = snu\nEsc = åpne og lukke menyen"
 	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(help)
 
@@ -221,6 +225,7 @@ func _build_ui() -> void:
 	_add_slider("max_swing_speed", "Fart for full skade", 8.0, 30.0, 1.0)
 	_add_slider("follow_sharpness", "Hvor stramt sverdet følger musen", 4.0, 40.0, 1.0)
 	_add_slider("mouse_turn_share", "Hvor mye musen snur kameraet (0 = ingenting)", 0.0, 0.8, 0.05, player)
+	_add_slider("mouse_pitch_share", "Hvor mye musen vipper kameraet opp/ned", 0.0, 0.8, 0.05, player)
 	_add_slider("edge_turn_strength", "Kamera snur når du drar sverdet mot kanten (0 = av)", 0.0, 1.0, 0.05, player)
 
 	var reset := Button.new()
@@ -229,6 +234,19 @@ func _build_ui() -> void:
 		dummy.reset_stats()
 		_hit_label.text = "Hugg treningsdukka!")
 	_settings_panel.add_child(reset)
+
+	var version := Label.new()
+	version.text = "Versjon: %s" % _read_version()
+	version.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	version.modulate = Color(1, 1, 1, 0.5)
+	box.add_child(version)
+
+
+func _read_version() -> String:
+	# version.txt lages automatisk av GitHub når nettversjonen bygges.
+	if FileAccess.file_exists("res://version.txt"):
+		return FileAccess.get_file_as_string("res://version.txt").strip_edges()
+	return "lokal utvikling"
 
 
 func _add_slider(prop: String, text: String, min_v: float, max_v: float, step: float, target: Object = null) -> void:

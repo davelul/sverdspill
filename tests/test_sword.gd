@@ -108,6 +108,22 @@ func _run() -> void:
 	print("Snuing uten musebevegelse: %.3f rad" % drift)
 	_check(drift < 0.01, "Kameraet skal ikke snu av seg selv når musen er i ro (%.3f)" % drift)
 
+	# 9) Raskt hugg skal ikke snu kameraet (ingen spinning).
+	await _settle_here(Vector2(0.9, 0.2), sword)
+	var yaw2 := player.rotation.y
+	await _swipe(Vector2(-90, 0), 4)
+	var spin := absf(angle_difference(yaw2, player.rotation.y))
+	print("Kamera-snuing under hugg: %.3f rad" % spin)
+	_check(spin < 0.05, "Kameraet skal ikke snu under raske hugg (%.3f)" % spin)
+
+	# 10) Rolig bevegelse opp/ned skal vippe kameraet.
+	var pitch0 := player.camera_pitch
+	for i in 40:
+		_move(Vector2(0, -6))
+		await physics_frame
+	print("Kamera vippet: %.3f rad" % (player.camera_pitch - pitch0))
+	_check(player.camera_pitch > pitch0 + 0.1, "Kameraet skal vippe opp når musen dras opp")
+
 	print("RESULTAT: ", "ALT OK" if failures == 0 else "%d FEIL" % failures)
 	quit(failures)
 

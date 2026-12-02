@@ -118,11 +118,11 @@ func _input(event: InputEvent) -> void:
 	# Høyre museknapp holdt inne = snu kameraet i stedet for å flytte sverdet.
 	if event is InputEventMouseMotion and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		var rel: Vector2 = event.screen_relative
-		var share := 0.0
+		var share := Vector2.ZERO
 		var p := get_parent()
-		if p and p.has_method("turn_share_for"):
-			share = p.turn_share_for(rel.x)
-		aim += Vector2(rel.x * (1.0 - share), -rel.y) * mouse_sensitivity
+		if p and p.has_method("camera_share_for"):
+			share = p.camera_share_for(rel)
+		aim += Vector2(rel.x * (1.0 - share.x), -rel.y * (1.0 - share.y)) * mouse_sensitivity
 		aim = aim.limit_length(1.0)
 		_mouse_moved = true
 

@@ -41,6 +41,9 @@ jobs:
           rm templates.tpz
           ls "$DEST"
 
+      - name: Skriv versjonsnummer
+        run: echo "$(TZ=Europe/Oslo date '+%d.%m %H:%M') (${GITHUB_SHA::7})" > version.txt
+
       - name: Importer prosjektet
         run: ./godot --headless --import || true
 
