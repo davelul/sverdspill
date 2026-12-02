@@ -2,29 +2,27 @@ class_name SwordController
 extends Node3D
 ## Styrer sverdet med musen (Half Sword-stil).
 ##
-## - Uten venstre museknapp: sverdet holdes i en "kampklar" vaktstilling tett
-##   inntil kroppen (albuen bøyd, spissen høyt og framover), mens musen styrer
-##   kameraet fritt.
-## - Hold venstre museknapp: musen styrer sverdet direkte i en naturlig bue
-##   foran kroppen. Sverdet drives av en fjær-demper (PD-kontroller) med ekte
-##   masse og treghet, slik at raske sveip gir naturlig snert, egg-justering
-##   og fysisk tyngde.
-## - Sverdet er ALLTID et fysisk legeme (RigidBody3D) som kolliderer med ting,
-##   dytter løse gjenstander og stopper/biter mot solide mål. Samtidig er hjaltet
-##   tetheret innenfor armens rekkevidde, og det visuelle sverdet låses eksakt
-##   til håndflaten via HeroRig.
+## - Uten venstre museknapp: sverdet holdes i en levende, pustende "kampklar"
+##   vaktstilling tett inntil kroppen mens musen styrer kameraet fritt.
+## - Hold venstre museknapp: musen styrer sverdet direkte i en myk 3D-bue foran
+##   kroppen, som også følger kameravipp opp/ned så du lett kan sikte helt ned
+##   mot goblin-bein eller høyt over hodet.
+## - Sverdet er ALLTID et fysisk legeme (RigidBody3D) med fjær-demper, ekte vekt,
+##   snert og kollisjon, låst til håndflaten via HeroRig.
 
 signal swing_started
 signal swing_ended
+signal guard_engaged
 signal hit_landed(info: Dictionary)
 signal blocked(info: Dictionary)
 
 const SWORD_MODEL_PATH := "res://assets/models/sverd_01.glb"
+const NEUTRAL_CAMERA_PITCH := deg_to_rad(-10.0)
 
 ## Hvor langt siktet flytter seg per piksel musen beveger seg.
 @export var mouse_sensitivity := 0.004
 ## Hvor raskt målhånden følger musen (høyere = strammere).
-@export var follow_sharpness := 24.0
+@export var follow_sharpness := 22.0
 ## Fart (meter/sekund) sverdspissen må over for at det skal regnes som hugg.
 @export var swing_speed_threshold := 4.0
 ## Fart som gir full skade.
@@ -39,30 +37,30 @@ const SWORD_MODEL_PATH := "res://assets/models/sverd_01.glb"
 ## Sverdets vekt i kg. Tyngre sverd gir mer tyngde og dytter hardere.
 @export var blade_mass := 2.2
 ## Maks fart det fysiske sverdet kan bevege seg med (m/s).
-@export var max_blade_speed := 40.0
+@export var max_blade_speed := 42.0
 
 ## Skulderens plassering i spillerens rom (oppdateres live fra heltemodellen).
 @export var shoulder := Vector3(0.16, 1.36, -0.02)
 ## Hvor langt håndflaten er fra skulderen (bøyd i midten vs. strukket ut i sving).
-@export var reach_bent := 0.28
-@export var reach_straight := 0.39
+@export var reach_bent := 0.29
+@export var reach_straight := 0.40
 ## Hvor langt armen kan svinge til høyre/venstre og opp/ned (grader).
-@export var arm_right_deg := 58.0
-@export var arm_left_deg := 46.0
-@export var arm_up_deg := 54.0
-@export var arm_down_deg := 44.0
+@export var arm_right_deg := 60.0
+@export var arm_left_deg := 48.0
+@export var arm_up_deg := 56.0
+@export var arm_down_deg := 66.0
 ## Avstand fra blade-origo til håndgrepet (0 siden _fit_model_to_blade legger grepet i origo).
 @export var grip_offset := 0.0
 ## Hvor mye overkroppen vrir seg med sverdet (grader).
-@export var torso_twist_deg := 32.0
+@export var torso_twist_deg := 34.0
 
 ## Vaktstillings-navn (kun til visning i HUD; sverdet dras IKKE vekk fra der du holder det).
 const STANCES := {
 	"Midtre vakt": Vector2(0.0, 0.0),
 	"Høy vakt": Vector2(0.1, 0.85),
-	"Venstre vakt": Vector2(-0.8, 0.2),
-	"Høyre vakt": Vector2(0.8, 0.2),
-	"Lav vakt": Vector2(0.1, -0.75),
+	"Venstre vakt": Vector2(-0.8, 0.15),
+	"Høyre vakt": Vector2(0.8, 0.15),
+	"Lav vakt": Vector2(0.1, -0.80),
 }
 const BLADE_SAMPLES := 7
 
@@ -72,27 +70,31 @@ var attack_held := false
 ## 0 = kampklar vakt tett inntil kroppen, 1 = aktiv Half Sword-sving.
 var combat_blend := 0.0
 ## Stillingen siktet glir til i kampklar vakt.
-@export var rest_aim := Vector2(0.16, 0.14)
-var aim := Vector2(0.16, 0.14)
+@export var rest_aim := Vector2(0.16, 0.12)
+var aim := Vector2(0.16, 0.12)
 ## Farten til sverdspissen (m/s) i spillerens rom.
 var tip_speed := 0.0
 var swinging := false
 var current_stance := "Kampklar"
 var is_blocked := false
 
-## Det fysiske sverdet (RigidBody3D) som kolliderer med verden, dukker og kasser.
+## Det fysiske sverdet (RigidBody3D) som kolliderer med verden, dukker, kasser og monstre.
 var blade: RigidBody3D
 ## Det visuelle sverdet (top_level Node3D) som låses eksakt til håndflaten via HeroRig.
 var sword_visual: Node3D
 var hero_rig: HeroRig
 
-var _hand := Vector2(0.16, 0.14)
+var _hand := Vector2(0.16, 0.12)
 var _target := Transform3D.IDENTITY
 var _active_tip_local := Vector3.ZERO
 var _prev_rig_xf := Transform3D.IDENTITY
 var _prev_active_tip := Vector3.ZERO
 var _prev_target_hand := Vector3.ZERO
 var _hand_vel := Vector3.ZERO
+var _swing_whip := Vector2.ZERO
+var _look_pitch := NEUTRAL_CAMERA_PITCH
+var _move_norm := 0.0
+var _time := 0.0
 var _prev_global := PackedVector3Array()
 var _hit_this_swing := {}
 var _hit_cooldowns := {}
@@ -105,8 +107,8 @@ var _has_live_shoulder := false
 var _max_tether := 0.44
 
 var _trail_mesh: ImmediateMesh
-var _trail_pts: Array = []  # par av (rot, spiss) i verdens-koordinater
-const TRAIL_LEN := 16
+var _trail_pts: Array = []  # [rot, spiss, styrke] i verdens-koordinater
+const TRAIL_LEN := 18
 
 @onready var sword: Node3D = $Sword
 @onready var arm: MeshInstance3D = $Arm
@@ -124,8 +126,8 @@ func _ready() -> void:
 
 ## Oppdaterer maks armlengde ut fra heltemodellens ekte skjelett.
 func configure_from_arm_length(arm_len: float) -> void:
-	reach_bent = arm_len * 0.60
-	reach_straight = arm_len * 0.84
+	reach_bent = arm_len * 0.62
+	reach_straight = arm_len * 0.86
 	_max_tether = arm_len * 0.94
 	_live_shoulder_local = shoulder
 
@@ -137,9 +139,16 @@ func set_live_shoulder(local_pos: Vector3, world_pos: Vector3) -> void:
 	_has_live_shoulder = true
 
 
+## Kobler spillerens blikkvinkel (kamera-pitch) og gangfart til sverdet.
+func set_player_context(cam_pitch: float, move_norm: float) -> void:
+	_look_pitch = cam_pitch
+	_move_norm = clampf(move_norm, 0.0, 1.5)
+
+
 ## Flytter det fysiske sverdet rett til målet (brukes ved start og teleport).
 func reset_blade() -> void:
 	_hand_vel = Vector3.ZERO
+	_swing_whip = Vector2.ZERO
 	swinging = false
 	_low_speed_time = 0.0
 	_peak_speed = 0.0
@@ -163,10 +172,11 @@ func _input(event: InputEvent) -> void:
 	if not input_enabled:
 		attack_held = false
 		return
-	# Venstre museknapp holdt inne = aktiv sverdstyring (Half Sword-stil).
-	# Utenfor angrepsmodus holdes sverdet i kampklar vakt tett inntil kroppen.
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		var was_held := attack_held
 		attack_held = event.pressed
+		if attack_held and not was_held:
+			guard_engaged.emit()
 	if event is InputEventMouseMotion and attack_held:
 		var rel: Vector2 = event.screen_relative
 		var share := Vector2.ZERO
@@ -178,13 +188,12 @@ func _input(event: InputEvent) -> void:
 
 
 func _process(_delta: float) -> void:
-	# Når HeroRig ikke styrer (f.eks. kapsel-fallback), følger det visuelle sverdet bladet direkte.
 	if sword_visual and (hero_rig == null or not hero_rig.has_live_pose):
 		sword_visual.global_transform = blade.get_global_transform_interpolated()
 
 
 func _physics_process(delta: float) -> void:
-	# Tell ned kort treff-pause per mål så ett hugg aldri kan registrere dobbelt-treff.
+	_time += delta
 	var expired: Array = []
 	for id in _hit_cooldowns:
 		_hit_cooldowns[id] -= delta
@@ -194,7 +203,7 @@ func _physics_process(delta: float) -> void:
 		_hit_cooldowns.erase(id)
 
 	_update_stance(delta)
-	var blend_rate := 14.0 if attack_held else 6.5
+	var blend_rate := 14.0 if attack_held else 6.0
 	combat_blend = lerpf(combat_blend, 1.0 if attack_held else 0.0, 1.0 - exp(-blend_rate * delta))
 	_hand = _hand.lerp(aim, 1.0 - exp(-follow_sharpness * delta))
 	_update_target(delta)
@@ -252,8 +261,6 @@ func _update_stance(delta: float) -> void:
 		if not is_blocked:
 			aim = aim.lerp(rest_aim, 1.0 - exp(-6.0 * delta))
 		return
-	# I aktiv modus dras IKKE sverdet automatisk vekk fra der spilleren holder det;
-	# vi viser bare nærmeste vakt-navn i HUD.
 	var best := "Midtre vakt"
 	var best_d := INF
 	for s_name in STANCES:
@@ -268,62 +275,72 @@ func get_hand_aim() -> Vector2:
 	return _hand
 
 
+func _rel_look_pitch() -> float:
+	return clampf(_look_pitch - NEUTRAL_CAMERA_PITCH, deg_to_rad(-55.0), deg_to_rad(30.0))
+
+
+## Hvor mye helten skal bøye knærne / senke tyngdepunktet (0 = oppreist, 1 = lav kampstilling).
+func crouch_amount() -> float:
+	var low_aim := maxf(-_hand.y, 0.0) * combat_blend
+	var low_look := clampf(-_rel_look_pitch() / deg_to_rad(42.0), 0.0, 1.0)
+	var base_combat := 0.14 * combat_blend
+	return clampf(base_combat + low_aim * 0.65 + low_look * 0.55, 0.0, 1.0)
+
+
 ## Hvor mye overkroppen er vridd (radianer, + = venstre) for et sikte.
 func torso_twist_for(h: Vector2) -> float:
 	var active_twist := -deg_to_rad(torso_twist_deg) * clampf(h.x, -1.0, 1.0)
-	# I kampklar vakt står man svakt skråstilt med høyre side litt bak (som en ekte fekter).
-	var ready_twist := deg_to_rad(-10.0)
+	var ready_twist := deg_to_rad(-11.0)
 	return lerpf(ready_twist, active_twist, combat_blend)
 
 
-## Overkroppens vridning akkurat nå (brukes av figuren).
+## Overkroppens vridning akkurat nå — inkludert dynamisk sving-moment så hele brystet
+## pisker naturlig inn i raske hugg!
 func torso_twist() -> float:
-	return torso_twist_for(_hand)
+	var whip := clampf(-_swing_whip.x * deg_to_rad(14.0), -deg_to_rad(18.0), deg_to_rad(18.0))
+	return torso_twist_for(_hand) + whip * combat_blend
 
 
-## Lett framover-/bakover-lening av overkroppen ved høye/lave hugg (radianer, - = framover).
+## Framover-/bakover-lening av overkroppen (- = framover): følger lave hugg,
+## nedover-blikk og lener seg inn i kraftige svinger.
 func torso_lean_pitch() -> float:
-	return lerpf(0.0, deg_to_rad(7.0) * clampf(_hand.y, -1.0, 1.0) - deg_to_rad(4.0) * _hand.length(), combat_blend)
+	var look_lean := _rel_look_pitch() * 0.52
+	var low_lean := -deg_to_rad(18.0) * maxf(-_hand.y, 0.0) * combat_blend
+	var high_lean := deg_to_rad(7.0) * maxf(_hand.y, 0.0) * combat_blend
+	var swing_forward := -deg_to_rad(7.0) * clampf(_swing_whip.length(), 0.0, 1.0) * combat_blend
+	return clampf(look_lean + low_lean + high_lean + swing_forward, deg_to_rad(-34.0), deg_to_rad(14.0))
 
 
-## Lett sidelening av overkroppen ved brede hugg (radianer, + = høyre).
+## Sidelening av overkroppen ved brede og diagonale hugg (+ = høyre).
 func torso_lean_roll() -> float:
-	return lerpf(0.0, deg_to_rad(8.0) * clampf(_hand.x, -1.0, 1.0), combat_blend)
+	var static_roll := deg_to_rad(9.0) * clampf(_hand.x, -1.0, 1.0)
+	var dyn_roll := clampf(_swing_whip.x * deg_to_rad(7.0), -deg_to_rad(9.0), deg_to_rad(9.0))
+	return (static_roll + dyn_roll) * combat_blend
 
 
 func _shoulder_origin() -> Vector3:
 	return _live_shoulder_local if _has_live_shoulder else shoulder
 
 
-## Aktiv håndposisjon i en naturlig bue foran brystet (alltid innenfor behagelig
-## bøyd-albue rekkevidde så armen aldri låser seg rett ut).
+## Aktiv håndposisjon i en naturlig 3D-bue foran brystet (følger også kameraets opp/ned-vipp).
 func _active_hand_position(h: Vector2) -> Vector3:
 	var base_sh := _shoulder_origin()
 	var sh := Basis(Vector3.UP, torso_twist_for(h)) * Vector3(base_sh.x, 0.0, base_sh.z) + Vector3(0.0, base_sh.y, 0.0)
 	var side := deg_to_rad((arm_right_deg if h.x >= 0.0 else arm_left_deg) + torso_twist_deg * 0.65) * h.x
-	var up := deg_to_rad(arm_up_deg if h.y >= 0.0 else arm_down_deg) * h.y
-	# Litt nærmere kroppen i sidene og litt mer utstrakt midt i sveipet foran deg.
+	var up := deg_to_rad(arm_up_deg if h.y >= 0.0 else arm_down_deg) * h.y + _rel_look_pitch() * 0.65
+	up = clampf(up, deg_to_rad(-78.0), deg_to_rad(68.0))
 	var ext := clampf(h.length(), 0.0, 1.0)
 	var radius := lerpf(reach_bent, reach_straight, ext * 0.85 + 0.15 * (1.0 - absf(h.x)))
 	var dir := Vector3(sin(side) * cos(up), sin(up), -cos(side) * cos(up))
 	return sh + dir * radius
 
 
-## Kampklar vaktstilling (når venstre museknapp ikke holdes): hånden tett mot
-## høyre side av brystet med albuen bøyd, klar til å slå øyeblikkelig.
+## Levende, pustende kampklar vaktstilling (når venstre museknapp ikke holdes).
 func _ready_hand_position() -> Vector3:
 	var sh := _shoulder_origin()
-	return sh + Vector3(-0.02, -0.16, -0.25)
-
-
-## Omtrent hvilket sikte som gir en bestemt håndposisjon (brukes ved blokkering).
-func _aim_for_hand(pos: Vector3) -> Vector2:
-	var d := pos - _shoulder_origin()
-	var side := atan2(d.x, -d.z)
-	var up := asin(clampf(d.y / maxf(d.length(), 0.001), -1.0, 1.0))
-	return Vector2(
-		side / deg_to_rad((arm_right_deg if side >= 0.0 else arm_left_deg) + torso_twist_deg * 0.65),
-		up / deg_to_rad(arm_up_deg if up >= 0.0 else arm_down_deg))
+	var breath := Vector3(sin(_time * 1.05) * 0.008, sin(_time * 2.1) * 0.012, 0.0)
+	var stride := Vector3(sin(_time * 6.5) * 0.018, absf(cos(_time * 6.5)) * 0.016, 0.0) * _move_norm
+	return sh + Vector3(-0.02, -0.16, -0.25) + breath + stride
 
 
 ## Regner ut sverdets målposisjon og orientering (i spillerens rom).
@@ -335,42 +352,63 @@ func _update_target(delta: float) -> void:
 	if delta > 0.0:
 		var inst_vel := (hand - _prev_target_hand) / delta
 		_hand_vel = _hand_vel.lerp(inst_vel, 1.0 - exp(-22.0 * delta))
+		# Dynamisk sving-impuls for myk overkropp-medfølging.
+		var target_whip := Vector2(clampf(_hand_vel.x * 0.38, -1.2, 1.2), clampf(_hand_vel.y * 0.35, -1.2, 1.2))
+		_swing_whip = _swing_whip.lerp(target_whip, 1.0 - exp(-10.0 * delta))
 	_prev_target_hand = hand
 
-	# --- 1) Kampklar vakt-orientering (opp og svakt skrått foran kroppen) ---
-	var ready_blade := Vector3(-0.26, 0.78, -0.57).normalized()
+	# --- 1) Kampklar vakt-orientering (levende, lett vuggende med pust og skritt) ---
+	var sway_x := sin(_time * 1.1) * 0.03 + sin(_time * 6.5) * 0.05 * _move_norm
+	var sway_y := cos(_time * 2.1) * 0.02
+	var ready_blade := Vector3(-0.26 + sway_x, 0.78 + sway_y, -0.57).normalized()
 	var ready_edge := Vector3(0.65, 0.10, -0.75)
 	ready_edge = (ready_edge - ready_blade * ready_edge.dot(ready_blade)).normalized()
 	var ready_basis := Basis(ready_edge, ready_blade, ready_edge.cross(ready_blade).normalized())
 
-	# --- 2) Aktiv Half Sword-orientering (vakt + dynamisk svingplan og egg) ---
-	# Naturlig blad-retning per kvadrant:
-	# - Høyt sikte: bladet vinkles opp/bakover (ladet for hugg nedover).
-	# - Midten: bladet peker framover og svakt oppover mot motstanderen.
-	# - Lavt sikte: bladet peker framover og svakt nedover (god rekkevidde!).
-	# - Helt ut til høyre/venstre: bladet vinkles ut til siden, klart til å piske tvers over.
-	var guard_x := _hand.x * 0.58 - 0.06 * (1.0 - absf(_hand.x))
-	var guard_y := 0.24 + (_hand.y * 0.62 if _hand.y >= 0.0 else _hand.y * 0.48)
+	# --- 2) Aktiv Half Sword-orientering med stort lavt sikteområde og blikk-kobling ---
+	var rel_pitch := _rel_look_pitch()
+	var guard_x := _hand.x * 0.56 - 0.06 * (1.0 - absf(_hand.x))
+	var guard_y: float
+	if _hand.y >= 0.0:
+		guard_y = 0.22 + _hand.y * 0.64
+	else:
+		# Progressivt lavere vinkel mot bunnen så man enkelt kapper goblin-bein!
+		guard_y = 0.22 + _hand.y * 0.58 - (_hand.y * _hand.y) * 0.52
 	var guard_z := -0.94 + 0.14 * absf(_hand.x)
 	var guard_blade := Vector3(guard_x, guard_y, guard_z).normalized()
 
-	# Under et raskt sveip åpner bladet seg litt utover i svingplanet for bred bue.
 	var move_speed := _hand_vel.length()
-	var swing_t := smoothstep(0.6, 2.8, move_speed)
-	var sweep_blade := Vector3(_hand.x * 0.42, clampf(_hand.y * 0.42 + 0.12, -0.35, 0.55), -1.0).normalized()
-	var active_blade := guard_blade.slerp(sweep_blade, swing_t * 0.55).normalized()
+	var swing_t := smoothstep(0.55, 2.6, move_speed)
+	var sweep_y := clampf(guard_y * 0.78, -0.75, 0.58)
+	var sweep_blade := Vector3(_hand.x * 0.42, sweep_y, -1.0).normalized()
+	var active_blade := guard_blade.slerp(sweep_blade, swing_t * 0.45).normalized()
+
+	# Vipp bladet med kameraets opp/ned-vinkel så du treffer nøyaktig dit du ser.
+	if absf(rel_pitch) > 0.001:
+		active_blade = (Basis(Vector3.RIGHT, rel_pitch * 0.85) * active_blade).normalized()
+
+	# Myk gulv-klaring så sverdspissen glir rett over bakken ved dype lave sveip
+	# i stedet for å hogge seg fast i gresset.
+	var tip_y := active_hand.y + active_blade.y * blade_length
+	if tip_y < 0.07:
+		var needed_y := clampf((0.07 - active_hand.y) / maxf(blade_length, 0.1), -0.95, 0.95)
+		var horiz := Vector2(active_blade.x, active_blade.z)
+		var h_len := sqrt(maxf(1.0 - needed_y * needed_y, 0.01))
+		if horiz.length() > 0.001:
+			horiz = horiz.normalized() * h_len
+		else:
+			horiz = Vector2(0.0, -h_len)
+		active_blade = Vector3(horiz.x, needed_y, horiz.y).normalized()
 
 	# Eggen (+X på sverd_01.glb) snus raskt i hoggretningen så sverdet alltid skjærer med eggen først!
 	if delta > 0.0:
 		var vel_perp := _hand_vel - active_blade * _hand_vel.dot(active_blade)
-		if vel_perp.length() > 0.25:
-			var edge_rate := lerpf(14.0, 32.0, swing_t)
+		if vel_perp.length() > 0.22:
+			var edge_rate := lerpf(15.0, 34.0, swing_t)
 			_edge_dir = _edge_dir.slerp(vel_perp.normalized(), 1.0 - exp(-edge_rate * delta))
 		else:
-			# Når hånden er i ro i aktiv vakt, hold eggen i en naturlig vaktvinkel
-			# (framover-høyre i midten, utover til sidene).
 			var rest_edge := Vector3(0.45 if _hand.x >= 0.0 else -0.45, -0.35 if _hand.y > 0.4 else 0.15, -0.85).normalized()
-			_edge_dir = _edge_dir.slerp(rest_edge, 1.0 - exp(-4.0 * delta))
+			_edge_dir = _edge_dir.slerp(rest_edge, 1.0 - exp(-4.5 * delta))
 
 	var ax := _edge_dir - active_blade * _edge_dir.dot(active_blade)
 	if ax.length() < 0.01:
@@ -417,21 +455,21 @@ func _drive_blade(delta: float) -> void:
 	var pos_err := goal.origin - cur.origin
 	var rel_lin := blade.linear_velocity - carry_lin
 	var k_pos := 440.0 if swinging else 380.0
-	var d_pos := 34.0 if swinging else 30.0
+	var d_pos := 33.0 if swinging else 30.0
 	var speed_cap := max_blade_speed if swinging else clampf(tip_speed * 1.6 + 5.5, 5.5, max_blade_speed)
 	var next_lin := rel_lin + (pos_err * k_pos - rel_lin * d_pos) * delta
 	blade.linear_velocity = carry_lin + next_lin.limit_length(speed_cap)
 
-	# Fjær-demper for rotasjon: litt lavere stivhet gir ekte "snert" (whip) i spissen ved hugg.
+	# Fjær-demper for rotasjon: litt lavere demping i sving gir saftig snert (whip) i spissen.
 	var q := (goal.basis.orthonormalized() * cur.basis.orthonormalized().inverse()).get_rotation_quaternion()
 	var angle := q.get_angle()
 	if angle > PI:
 		angle -= TAU
 	var rot_err := (q.get_axis() * angle) if absf(angle) > 0.0001 else Vector3.ZERO
 	var rel_ang := blade.angular_velocity - carry_ang
-	var k_rot := 320.0 if swinging else 280.0
-	var d_rot := 22.0 if swinging else 22.0
-	var ang_cap := 55.0 if swinging else clampf(tip_speed * 2.2 + 10.0, 10.0, 55.0)
+	var k_rot := 285.0 if swinging else 260.0
+	var d_rot := 19.0 if swinging else 21.0
+	var ang_cap := 58.0 if swinging else clampf(tip_speed * 2.2 + 10.0, 10.0, 58.0)
 	var next_ang := rel_ang + (rot_err * k_rot - rel_ang * d_rot) * delta
 	blade.angular_velocity = carry_ang + next_ang.limit_length(ang_cap)
 
@@ -465,7 +503,6 @@ func _handle_contacts(delta: float) -> void:
 	for body in blade.get_colliding_bodies():
 		var info := {"point": cur_tip, "direction": push_dir, "force": force, "collider": body}
 		if body is RigidBody3D:
-			# Overfør jevn dyttekraft til løse objekter (f.eks. kasser) når bladet presser mot dem.
 			var rb := body as RigidBody3D
 			rb.apply_impulse(push_dir * force * 0.75 * delta, cur_tip - rb.global_position)
 		if body.has_method("push"):
@@ -507,8 +544,6 @@ func _sweep(from_pts: PackedVector3Array, to_pts: PackedVector3Array) -> void:
 	var owner_body := get_parent() as CollisionObject3D
 	for i in to_pts.size():
 		var seg := to_pts[i] - from_pts[i]
-		# Liten margin framover i fartsretningen fanger overflatekontakt selv når fysikken
-		# stopper bladet 1 mm utenfor målet.
 		var probe_to := to_pts[i] + (seg.normalized() * 0.03 if seg.length() > 0.002 else Vector3.ZERO)
 		var query := PhysicsRayQueryParameters3D.create(from_pts[i], probe_to, hurtbox_mask)
 		query.collide_with_areas = true
@@ -537,7 +572,6 @@ func _register_swing_hit(collider: Object, point: Vector3, normal: Vector3, dire
 		"direction": direction,
 		"blade_axis": blade.global_transform.basis.y,
 		"speed": maxf(tip_speed, _peak_speed),
-		# Treff nær spissen gir mer skade enn treff nær hjaltet.
 		"damage": damage_for_speed(_peak_speed) * lerpf(0.75, 1.0, along),
 		"collider": collider,
 		"attacker": get_parent(),
@@ -546,7 +580,6 @@ func _register_swing_hit(collider: Object, point: Vector3, normal: Vector3, dire
 		var body := collider as RigidBody3D
 		body.apply_impulse(info.direction * info.damage * 0.09, point - body.global_position)
 	elif collider is StaticBody3D:
-		# Solid treff (f.eks. treningsdukke): gi en merkbar fysisk motstand/rekyl i bladet.
 		blade.linear_velocity *= 0.45
 		blade.angular_velocity *= 0.45
 	var target: Object = collider
@@ -558,7 +591,6 @@ func _register_swing_hit(collider: Object, point: Vector3, normal: Vector3, dire
 
 
 func _update_arm() -> void:
-	# Placeholder-arm (brukes bare hvis heltemodellen mangler).
 	var hand := to_local(blade.global_transform.origin)
 	var sh := _shoulder_origin()
 	var arm_vec := hand - sh
@@ -581,7 +613,7 @@ func _blade_points_global() -> PackedVector3Array:
 	return pts
 
 
-## Lysende spor etter bladet under hugg.
+## Lysende spor etter bladet under hugg (stål-hvit på lette hugg, gyllen-oransje på harde).
 func _create_trail() -> void:
 	_trail_mesh = ImmediateMesh.new()
 	var mi := MeshInstance3D.new()
@@ -603,7 +635,8 @@ func _create_trail() -> void:
 
 func _update_trail(pts: PackedVector3Array) -> void:
 	if swinging:
-		_trail_pts.append([pts[2], pts[-1]])
+		var power := clampf((tip_speed - swing_speed_threshold) / maxf(max_swing_speed - swing_speed_threshold, 0.1), 0.0, 1.0)
+		_trail_pts.append([pts[1], pts[-1], power])
 		if _trail_pts.size() > TRAIL_LEN:
 			_trail_pts.pop_front()
 	elif not _trail_pts.is_empty():
@@ -615,10 +648,13 @@ func _update_trail(pts: PackedVector3Array) -> void:
 	_trail_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
 	for i in n:
 		var a := float(i) / float(n - 1)
-		var col := Color(1.0, 0.95, 0.85, a * a * 0.55)
-		_trail_mesh.surface_set_color(col)
+		var power: float = _trail_pts[i][2]
+		var base_col := Color(0.92, 0.96, 1.0).lerp(Color(1.0, 0.72, 0.35), power)
+		var inner_col := Color(base_col.r, base_col.g, base_col.b, a * a * 0.25)
+		var outer_col := Color(base_col.r, base_col.g, base_col.b, a * a * lerpf(0.45, 0.78, power))
+		_trail_mesh.surface_set_color(inner_col)
 		_trail_mesh.surface_add_vertex(_trail_pts[i][0])
-		_trail_mesh.surface_set_color(col)
+		_trail_mesh.surface_set_color(outer_col)
 		_trail_mesh.surface_add_vertex(_trail_pts[i][1])
 	_trail_mesh.surface_end()
 
@@ -659,8 +695,6 @@ func _create_visual_node() -> void:
 
 
 func _build_sword_visual() -> void:
-	# "Sword"-noden er bare et usynlig mål; det visuelle sverdet ligger i sword_visual
-	# og låses til håndflaten av HeroRig.
 	for c in sword.get_children():
 		c.queue_free()
 	if ResourceLoader.exists(SWORD_MODEL_PATH):

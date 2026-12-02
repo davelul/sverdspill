@@ -165,6 +165,16 @@ func _run() -> void:
 	print("Hjalte-avstand fra skulder: %.3f m" % hilt_dist)
 	_check(hilt_dist < 0.55, "Sverdhjaltet skal aldri sveve utenfor armens rekkevidde (%.3f m)" % hilt_dist)
 
+	# 11) Lavt sikte: man skal kunne sikte helt ned mot goblin-bein (< 0.35 m over bakken).
+	_button(true)
+	await _frames(25)
+	await _settle_here(Vector2(0.0, -1.0), sword)
+	await _frames(15)
+	var low_tip_y := sword.target_tip_global().y
+	print("Laveste spiss-høyde (nøytralt kamera): %.2f m" % low_tip_y)
+	_check(low_tip_y < 0.35, "Lavt sikte skal nå ned mot goblin-bein (< 0.35 m, fikk %.2f m)" % low_tip_y)
+	_button(false)
+
 	print("RESULTAT: ", "ALT OK" if failures == 0 else "%d FEIL" % failures)
 	quit(failures)
 

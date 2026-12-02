@@ -3,7 +3,7 @@ extends Node3D
 ## Håndterer startmenyen (Spill-knapp), pausemeny med innstillinger, visning
 ## av liv, sverdfart og treff, goblins som dukker opp, og "Du døde"-skjermen.
 
-const SETTINGS_PATH := "user://innstillinger_v6.cfg"
+const SETTINGS_PATH := "user://innstillinger_v7.cfg"
 const GOBLIN_SCENE := preload("res://scenes/goblin.tscn")
 
 ## Slå av for å få være i fred med treningsdukka (brukes også av testene).
@@ -27,6 +27,7 @@ var _play_button: Button
 var _sfx: Sfx
 var _last_thud := 0.0
 var _hitstop_until := 0
+var _slowmo_until := 0
 var _health_bar: ProgressBar
 var _kills_label: Label
 var _hurt_flash: ColorRect
@@ -47,6 +48,8 @@ func _ready() -> void:
 	player.died.connect(_on_player_died)
 	_sfx = Sfx.new()
 	add_child(_sfx)
+	player.footstep.connect(_sfx.footstep)
+	player.sword.guard_engaged.connect(_sfx.guard_ready)
 	dummy.hit_registered.connect(_on_hit)
 	player.sword.hit_landed.connect(_on_any_hit)
 	player.sword.swing_started.connect(_on_swing_started)
@@ -91,9 +94,17 @@ func _notification(what: int) -> void:
 
 
 func _process(_delta: float) -> void:
-	if _hitstop_until != 0 and Time.get_ticks_msec() >= _hitstop_until:
+	var now_ms := Time.get_ticks_msec()
+	if _hitstop_until != 0 and now_ms >= _hitstop_until:
 		_hitstop_until = 0
-		Engine.time_scale = 1.0
+		Engine.time_scale = 0.38 if _slowmo_until > now_ms else 1.0
+	elif _hitstop_until == 0 and _slowmo_until != 0:
+		if now_ms >= _slowmo_until:
+			_slowmo_until = 0
+			Engine.time_scale = 1.0
+		else:
+			var remain := float(_slowmo_until - now_ms) / 200.0
+			Engine.time_scale = lerpf(1.0, 0.38, clampf(remain, 0.0, 1.0))
 	if not _demo and not _overlay.visible and not _death.visible and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not DisplayServer.get_name() == "headless":
 		_set_playing(false)
 	var s := player.sword
@@ -289,6 +300,7 @@ func _set_playing(on: bool) -> void:
 	# Spillet står helt stille mens menyen er åpen.
 	get_tree().paused = not on
 	_hitstop_until = 0
+	_slowmo_until = 0
 	Engine.time_scale = 1.0
 	if on and not _started:
 		_started = true
@@ -453,15 +465,27 @@ func _on_swing_started() -> void:
 	_sfx.whoosh(clampf(s.tip_speed / s.max_swing_speed, 0.0, 1.0))
 
 
-## Alt som gjør at et treff KJENNES: lyd, risting og et bitte lite stopp.
+## Alt som gjør at et treff KJENNES: lyd, risting, FOV-dytt og et lite stopp (pluss saktefilm ved avkapping).
 func _on_any_hit(info: Dictionary) -> void:
-	if info.has("target_name"):
+	var is_monster := info.has("target_name")
+	if is_monster:
 		_show_goblin_hit(info)
 	var strength := clampf(info.damage / player.sword.max_damage, 0.0, 1.0)
-	_sfx.hit(strength)
-	player.add_shake(lerpf(0.35, 1.0, strength))
+	var dismembered: bool = info.has("severed") or info.has("burst")
+	if dismembered:
+		_sfx.sever()
+	elif is_monster:
+		_sfx.flesh_hit(strength)
+	else:
+		_sfx.hit(strength)
+	player.add_shake(1.0 if dismembered else lerpf(0.35, 0.9, strength))
+	player.add_fov_punch(4.5 if dismembered else lerpf(1.0, 2.6, strength))
 	if DisplayServer.get_name() != "headless":
-		_hitstop(lerpf(0.03, 0.09, strength))
+		if dismembered:
+			_hitstop(0.075)
+			_slowmo_until = Time.get_ticks_msec() + 275
+		else:
+			_hitstop(lerpf(0.03, 0.075, strength))
 
 
 func _on_blocked(_info: Dictionary) -> void:
@@ -501,47 +525,59 @@ func _build_ui() -> void:
 	_hurt_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(_hurt_flash)
 
-	# HUD (vises mens du spiller)
-	_hud = VBoxContainer.new()
-	_hud.position = Vector2(20, 20)
-	_hud.custom_minimum_size = Vector2(340, 0)
-	layer.add_child(_hud)
+	# HUD (vises mens du spiller) med ren, mørk bakgrunn så teksten er lett å lese.
+	var hud_panel := PanelContainer.new()
+	hud_panel.position = Vector2(18, 18)
+	var hud_style := StyleBoxFlat.new()
+	hud_style.bg_color = Color(0.06, 0.07, 0.09, 0.52)
+	hud_style.set_corner_radius_all(8)
+	hud_style.content_margin_left = 14
+	hud_style.content_margin_right = 14
+	hud_style.content_margin_top = 10
+	hud_style.content_margin_bottom = 10
+	hud_panel.add_theme_stylebox_override("panel", hud_style)
+	layer.add_child(hud_panel)
+	_hud = hud_panel
+	var hud_box := VBoxContainer.new()
+	hud_box.custom_minimum_size = Vector2(300, 0)
+	hud_box.add_theme_constant_override("separation", 4)
+	hud_panel.add_child(hud_box)
 	var life := Label.new()
 	life.text = "Liv"
-	_hud.add_child(life)
+	hud_box.add_child(life)
 	_health_bar = ProgressBar.new()
 	_health_bar.show_percentage = false
-	_health_bar.custom_minimum_size = Vector2(320, 22)
+	_health_bar.custom_minimum_size = Vector2(280, 20)
 	_health_bar.max_value = player.max_health
 	_health_bar.value = player.max_health
 	_health_bar.modulate = Color(1.0, 0.25, 0.25)
-	_hud.add_child(_health_bar)
+	hud_box.add_child(_health_bar)
 	_kills_label = Label.new()
 	_kills_label.text = "Goblins drept: 0"
-	_hud.add_child(_kills_label)
+	hud_box.add_child(_kills_label)
 	var title := Label.new()
 	title.text = "Sverdfart"
-	_hud.add_child(title)
+	hud_box.add_child(title)
 	_speed_bar = ProgressBar.new()
 	_speed_bar.show_percentage = false
-	_speed_bar.custom_minimum_size = Vector2(320, 18)
-	_hud.add_child(_speed_bar)
+	_speed_bar.custom_minimum_size = Vector2(280, 14)
+	hud_box.add_child(_speed_bar)
 	_stance_label = Label.new()
-	_hud.add_child(_stance_label)
+	hud_box.add_child(_stance_label)
 	_hit_label = Label.new()
 	_hit_label.text = "Hugg treningsdukka eller en goblin!"
-	_hud.add_child(_hit_label)
+	hud_box.add_child(_hit_label)
 	_swing_label = Label.new()
 	_swing_label.text = "HUGG!"
-	_swing_label.add_theme_font_size_override("font_size", 40)
-	_swing_label.add_theme_color_override("font_color", Color(1, 0.35, 0.25))
+	_swing_label.add_theme_font_size_override("font_size", 32)
+	_swing_label.add_theme_color_override("font_color", Color(1, 0.55, 0.22))
 	_swing_label.visible = false
-	_hud.add_child(_swing_label)
+	hud_box.add_child(_swing_label)
 
 	var esc := Label.new()
 	esc.text = "Esc = meny og innstillinger"
-	esc.modulate = Color(1, 1, 1, 0.6)
-	_hud.add_child(esc)
+	esc.modulate = Color(1, 1, 1, 0.55)
+	hud_box.add_child(esc)
 
 	var aim_ui := AimIndicator.new()
 	aim_ui.sword = player.sword
@@ -577,7 +613,7 @@ func _build_ui() -> void:
 	_play_button.pressed.connect(func(): _set_playing(true))
 	box.add_child(_play_button)
 	var help := Label.new()
-	help.text = "Musen styrer kameraet. Hold venstre museknapp for å styre sverdet:\nrolig = flytte sverdet, raskt = hugge.\nWASD = gå · Shift = løp · Esc = åpne og lukke menyen\nGoblins kommer mot deg. Harde hugg kan kappe av armer, bein og hode."
+	help.text = "Musen styrer kameraet. Hold venstre museknapp for å styre sverdet:\nrolig = vakt, raskt = hugg. Se/dra ned for lave hugg mot goblin-bein!\nWASD = gå · Shift = løp · Esc = meny"
 	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(help)
 
@@ -587,6 +623,7 @@ func _build_ui() -> void:
 	st.text = "Innstillinger"
 	st.add_theme_font_size_override("font_size", 24)
 	_settings_panel.add_child(st)
+	_add_slider("camera_distance", "Kamera-avstand (nærmere / lenger unna)", 0.9, 2.6, 0.05, player)
 	_add_slider("mouse_sensitivity", "Musefølsomhet", 0.001, 0.01, 0.0005)
 	_add_slider("swing_speed_threshold", "Hugg-terskel (hvor fort du må svinge)", 2.0, 14.0, 0.5)
 	_add_slider("max_swing_speed", "Fart for full skade", 8.0, 30.0, 1.0)

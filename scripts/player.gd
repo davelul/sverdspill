@@ -3,14 +3,15 @@ extends CharacterBody3D
 ## Spilleren: går med WASD.
 ##
 ## - Uten venstre museknapp: fritt kamera 1:1 med musen, og sverdet holdes i en
-##   kampklar vaktstilling tett inntil kroppen. Når du snur deg på stedet, snur
-##   hode og overkropp først, og beina tar justeringsskritt når vridningen blir stor.
-## - Hold venstre museknapp: Half Sword-modus. Musen styrer sverdet direkte uten at
-##   kameraet slåss mot svingen.
+##   levende, kampklar vaktstilling tett inntil kroppen. Når du snur deg på
+##   stedet, snur hode og overkropp først, og beina tar justeringsskritt.
+## - Hold venstre museknapp: Half Sword-modus. Musen styrer sverdet direkte i 3D,
+##   koblet til kameravipp og knebøy så du enkelt kan sikte helt ned mot goblin-bein.
 
 signal health_changed(health: float, max_health: float)
 signal hurt(amount: float)
 signal died
+signal footstep(running: bool)
 
 const HERO_MODEL_PATH := "res://assets/models/helt_01.glb"
 
@@ -32,8 +33,10 @@ const HERO_MODEL_PATH := "res://assets/models/helt_01.glb"
 @export var turn_in_place_speed := 5.5
 @export var walk_speed := 3.2
 @export var sprint_speed := 6.2
-@export var acceleration := 12.0
+@export var acceleration := 11.0
 @export var turn_speed_keys := 2.5
+## Kamera-avstand bak skulderen (meter).
+@export var camera_distance := 1.45
 ## Kamerafølsomhet i fritt kamera (når du ikke holder venstre museknapp).
 @export var turn_sensitivity_mouse := 0.003
 ## Når sverdet er helt ute mot kanten og du drar rolig utover, kan kameraet følge litt.
@@ -56,10 +59,10 @@ const HERO_MODEL_PATH := "res://assets/models/helt_01.glb"
 ## Under raske hugg følger kameraet bare så mye (0 = står i ro, slåss ikke mot hugget).
 @export var camera_follow_in_swing := 0.2
 ## Kameraet lener seg litt mot der sverdet er (0 = av).
-@export var camera_lean := 0.07
+@export var camera_lean := 0.06
 ## Grenser for hvor langt kameraet kan vippe ned og opp (grader).
-@export var pitch_min_deg := -65.0
-@export var pitch_max_deg := 35.0
+@export var pitch_min_deg := -72.0
+@export var pitch_max_deg := 42.0
 
 var health := 100.0
 var dead := false
@@ -86,6 +89,15 @@ var _free_pitch := 0.0
 var _pitch_todo := 0.0
 var _lean := Vector2.ZERO
 var _shake := 0.0
+var _fov_punch := 0.0
+var _base_fov := 74.0
+var _base_cam_pos := Vector3(0.46, 1.56, 0.0)
+var _crouch_smooth := 0.0
+var _loco_pitch := 0.0
+var _loco_roll := 0.0
+var _breath_time := 0.0
+var _step_accum := 0.0
+var _step_phase := 0.0
 var _mouse_px_this_tick := 0.0
 var _mouse_speed := 0.0
 
@@ -101,6 +113,9 @@ var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 func _ready() -> void:
 	health = max_health
 	camera_pitch = camera_arm.rotation.x
+	_base_cam_pos = camera_arm.position
+	_base_fov = camera.fov
+	camera_distance = camera_arm.spring_length
 	legs_world_yaw = global_rotation.y
 	_setup_model()
 
@@ -166,7 +181,6 @@ func _setup_animations(ap: AnimationPlayer) -> void:
 			run = a
 	if idle == "":
 		return
-	# Blander mykt mellom stå, gå og løp ut fra farten (og justeringsskritt ved snuing).
 	var space := AnimationNodeBlendSpace1D.new()
 	space.min_space = 0.0
 	space.max_space = run_anim_speed
@@ -194,18 +208,42 @@ func _anim_node(anim_name: String) -> AnimationNodeAnimation:
 	return n
 
 
-## Oppdaterer animasjon, overkropp-først snuing med beinskritt, og arm/sverd-IK.
+## Oppdaterer animasjon, overkropp-først snuing med beinskritt, knebøy og arm/sverd-IK.
 func _update_model(delta: float) -> void:
 	if _model == null:
 		return
+	_breath_time += delta * 2.1
 	var facing_yaw := global_rotation.y
 	var local_vel := global_transform.basis.inverse() * Vector3(velocity.x, 0.0, velocity.z)
 	var speed := local_vel.length()
 	var forward := -local_vel.z
 	var backwards := forward < -0.3 * speed and speed > 0.3
 
+	# Myk lening i bevegelsesretningen (fjerner stiv "skli"-følelse på WASD).
+	var want_loco_pitch := clampf(-forward / maxf(sprint_speed, 0.1) * deg_to_rad(9.0), -deg_to_rad(10.0), deg_to_rad(6.0))
+	var want_loco_roll := clampf(local_vel.x / maxf(walk_speed, 0.1) * deg_to_rad(6.5), -deg_to_rad(8.0), deg_to_rad(8.0))
+	var lean_k := 1.0 - exp(-8.0 * delta)
+	_loco_pitch = lerpf(_loco_pitch, want_loco_pitch, lean_k)
+	_loco_roll = lerpf(_loco_roll, want_loco_roll, lean_k)
+
+	# Skritt-rytme for fottrinnlyd og lett kamera-gange.
+	if speed > 0.4 and is_on_floor() and not dead:
+		var running := speed > walk_speed * 1.15
+		var cadence := lerpf(1.9, 3.1, clampf((speed - walk_speed * 0.5) / maxf(sprint_speed, 0.1), 0.0, 1.0))
+		_step_phase += delta * cadence * PI
+		_step_accum += delta * cadence
+		if _step_accum >= 1.0:
+			_step_accum -= 1.0
+			footstep.emit(running)
+	elif _turn_step_blend > 0.35 and not dead:
+		_step_accum += delta * 2.2
+		if _step_accum >= 1.0:
+			_step_accum -= 1.0
+			footstep.emit(false)
+	else:
+		_step_accum = minf(_step_accum, 0.65)
+
 	if speed > 0.25:
-		# Når du går/løper, svinger beina naturlig dit du beveger deg.
 		is_turning_in_place = false
 		var move_offset := atan2(local_vel.x, -forward) if backwards else atan2(-local_vel.x, forward)
 		move_offset = clampf(move_offset, -deg_to_rad(legs_turn_max_deg), deg_to_rad(legs_turn_max_deg))
@@ -213,8 +251,6 @@ func _update_model(delta: float) -> void:
 		legs_world_yaw = lerp_angle(legs_world_yaw, want_world_yaw, 1.0 - exp(-10.0 * delta))
 		_turn_step_blend = lerpf(_turn_step_blend, 0.0, 1.0 - exp(-12.0 * delta))
 	else:
-		# Står stille: overkropp og hode snur FØRST; beina blir stående plantet til
-		# vinkelforskjellen passerer terskelen, og tar da justeringsskritt etter!
 		var lag := angle_difference(legs_world_yaw, facing_yaw)
 		if absf(lag) > deg_to_rad(turn_in_place_angle_deg):
 			is_turning_in_place = true
@@ -248,27 +284,29 @@ func _update_model(delta: float) -> void:
 			scale = 1.15
 		_anim_tree.set("parameters/speed/scale", scale)
 
+	# Myk atletisk knebøy når du sikter lavt eller ser nedover mot goblins.
+	var want_crouch := 0.0 if dead else sword.crouch_amount()
+	_crouch_smooth = lerpf(_crouch_smooth, want_crouch, 1.0 - exp(-10.0 * delta))
+
 	if _rig:
-		# Overkroppen snur først mot blikkretningen (body_lag) + vrir seg inn i sverdsvingen.
 		var body_lag := angle_difference(legs_world_yaw, facing_yaw)
 		var sword_twist := sword.torso_twist()
-		var spine_max := deg_to_rad(68.0)
+		var spine_max := deg_to_rad(72.0)
 		var wanted_spine := body_lag + sword_twist
 		var clamped_spine := clampf(wanted_spine, -spine_max, spine_max)
 		_rig.spine_yaw = clamped_spine
-		# Hodet motvirker sverdvridningen så blikket alltid følger målet, og tar opp
-		# ekstra vridning hvis man snur kameraet veldig raskt.
 		var lag_overflow := body_lag - clampf(body_lag, -deg_to_rad(48.0), deg_to_rad(48.0))
-		_rig.head_yaw_counter = clampf(-sword_twist * 0.85 + lag_overflow, -deg_to_rad(50.0), deg_to_rad(50.0))
-		_rig.spine_pitch = deg_to_rad(-6.5) + sword.torso_lean_pitch()
-		_rig.spine_roll = sword.torso_lean_roll()
-		_rig.head_pitch = clampf(camera_pitch, deg_to_rad(-35.0), deg_to_rad(30.0)) * 0.55
+		_rig.head_yaw_counter = clampf(-sword_twist * 0.85 + lag_overflow, -deg_to_rad(52.0), deg_to_rad(52.0))
+		_rig.spine_pitch = deg_to_rad(-6.0) + sword.torso_lean_pitch() + _loco_pitch
+		_rig.spine_roll = sword.torso_lean_roll() + _loco_roll
+		_rig.head_pitch = clampf(camera_pitch, deg_to_rad(-48.0), deg_to_rad(32.0)) * 0.62
+		_rig.crouch_amount = _crouch_smooth
+		_rig.breath_phase = _breath_time
 		_rig.aim_local = sword.get_hand_aim()
 		_rig.combat_blend = sword.combat_blend
 
-		# Venstre arm holdes i kamp-motvekt når man slåss/går, men svinger fritt ved sprint.
 		var sprint_t := clampf((speed - walk_speed) / maxf(sprint_speed - walk_speed, 0.1), 0.0, 1.0)
-		_rig.left_arm_weight = 0.88 if sword.attack_held else lerpf(0.80, 0.15, sprint_t)
+		_rig.left_arm_weight = 0.88 if sword.attack_held else lerpf(0.82, 0.15, sprint_t)
 
 		var blade_xf := sword.blade.get_global_transform_interpolated()
 		_rig.blade_world_basis = blade_xf.basis.orthonormalized()
@@ -312,8 +350,6 @@ func _input(event: InputEvent) -> void:
 
 
 ## Hvor stor del av en musebevegelse i aktiv modus som skal flytte kameraet.
-## Som standard (Half Sword-stil) er mouse_turn_share = 0, så hele musebevegelsen
-## går direkte til sverdet — kameraet slåss aldri mot huggene.
 func camera_share_for(rel: Vector2) -> Vector2:
 	var aim := Vector2(sword.aim.x, -sword.aim.y)
 	var speed := maxf(_mouse_speed, rel.length() * 120.0)
@@ -337,13 +373,13 @@ func take_damage(amount: float, _from: Vector3 = Vector3.ZERO) -> void:
 	health = maxf(health - amount, 0.0)
 	_since_hurt = 0.0
 	add_shake(0.7)
+	add_fov_punch(-3.0)
 	hurt.emit(amount)
 	health_changed.emit(health, max_health)
 	if health <= 0.0:
 		dead = true
 		sword.attack_held = false
 		died.emit()
-		# Helten faller bakover.
 		if _model:
 			var tw := create_tween()
 			tw.tween_property(self, "_fall", 1.0, 0.6).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
@@ -364,10 +400,39 @@ func add_shake(strength: float) -> void:
 	_shake = minf(_shake + strength, 1.0)
 
 
+## Kort FOV-dytt ved harde treff eller avkapping (grader).
+func add_fov_punch(degrees: float) -> void:
+	_fov_punch = clampf(_fov_punch + degrees, -6.0, 8.0)
+
+
 func _process(delta: float) -> void:
 	_update_model(delta)
-	_shake = move_toward(_shake, 0.0, delta * 4.0)
-	var amp := _shake * _shake * 0.12
+
+	# Levende over-skulderen-kamera: nærmere i aktiv kamp, litt bakover ved sprint,
+	# løfter seg mykt over skulderen når du ser bratt ned mot korte goblins.
+	var horiz_speed := Vector2(velocity.x, velocity.z).length()
+	var sprint_t := clampf((horiz_speed - walk_speed) / maxf(sprint_speed - walk_speed, 0.1), 0.0, 1.0)
+	var look_down_t := clampf((-camera_pitch - deg_to_rad(14.0)) / deg_to_rad(45.0), 0.0, 1.0)
+	var walk_t := clampf(horiz_speed / maxf(walk_speed, 0.1), 0.0, 1.0)
+
+	var want_dist := camera_distance - 0.14 * sword.combat_blend + 0.22 * sprint_t - 0.08 * look_down_t
+	camera_arm.spring_length = lerpf(camera_arm.spring_length, maxf(want_dist, 0.8), 1.0 - exp(-8.0 * delta))
+
+	var bob_y := sin(_step_phase * 2.0) * 0.022 * walk_t
+	var bob_x := cos(_step_phase) * 0.014 * walk_t
+	var want_pos := _base_cam_pos + Vector3(
+		0.06 * look_down_t + bob_x,
+		-0.08 * _crouch_smooth + 0.18 * look_down_t + bob_y,
+		0.0
+	)
+	camera_arm.position = camera_arm.position.lerp(want_pos, 1.0 - exp(-10.0 * delta))
+
+	_fov_punch = lerpf(_fov_punch, 0.0, 1.0 - exp(-10.0 * delta))
+	var want_fov := _base_fov + 5.0 * sprint_t - 2.0 * sword.combat_blend + _fov_punch
+	camera.fov = lerpf(camera.fov, want_fov, 1.0 - exp(-10.0 * delta))
+
+	_shake = move_toward(_shake, 0.0, delta * 4.2)
+	var amp := _shake * _shake * 0.11
 	camera.h_offset = randf_range(-amp, amp)
 	camera.v_offset = randf_range(-amp, amp)
 
@@ -380,7 +445,6 @@ func _physics_process(delta: float) -> void:
 	_mouse_speed = maxf(inst, lerpf(_mouse_speed, inst, 1.0 - exp(-10.0 * delta)))
 	_mouse_px_this_tick = 0.0
 
-	# Kameraet tar mykt igjen det musen har bedt om, med en fartsgrense.
 	var k := 1.0 - exp(-camera_smoothing * delta)
 	var max_step := camera_max_speed * delta
 	var yaw_step := clampf(_yaw_todo * k, -max_step, max_step)
@@ -397,6 +461,10 @@ func _physics_process(delta: float) -> void:
 	var target_lean := Vector2(sword.aim.x, sword.aim.y) * camera_lean * sword.combat_blend
 	_lean = _lean.lerp(target_lean, 1.0 - exp(-6.0 * delta))
 	camera_arm.rotation = Vector3(camera_pitch + _lean.y, -_lean.x, 0.0)
+
+	# Oppdater sverdet med blikkvinkel og fart så du lett kan sikte lavt mot goblins.
+	var move_norm := Vector2(velocity.x, velocity.z).length() / maxf(walk_speed, 0.1)
+	sword.set_player_context(camera_pitch, move_norm)
 
 	# Livet kommer sakte tilbake når helten ikke har blitt truffet på en stund.
 	_since_hurt += delta
