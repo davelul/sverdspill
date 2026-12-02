@@ -23,6 +23,25 @@ func take_hit(info: Dictionary) -> void:
 	hit_registered.emit(info)
 
 
+## Kalles når sverdet presses rolig mot dukka (ingen skade, bare en dytt).
+var push_count := 0
+
+
+func push(info: Dictionary) -> void:
+	push_count += 1
+	var local_dir := global_transform.basis.inverse() * (info.direction as Vector3)
+	var lean := Vector3(local_dir.z, 0, -local_dir.x) * clampf(info.force * 0.0025, 0.02, 0.15)
+	visual.rotation = visual.rotation.lerp(lean, 0.3)
+	if _settle_tween:
+		_settle_tween.kill()
+	_settle_tween = visual.create_tween()
+	_settle_tween.tween_interval(0.1)
+	_settle_tween.tween_property(visual, "rotation", Vector3.ZERO, 0.4)
+
+
+var _settle_tween: Tween
+
+
 func reset_stats() -> void:
 	total_damage = 0.0
 	hit_count = 0

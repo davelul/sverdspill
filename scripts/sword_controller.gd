@@ -14,6 +14,7 @@ extends Node3D
 signal swing_started
 signal swing_ended
 signal hit_landed(info: Dictionary)
+signal blocked(info: Dictionary)
 
 const SWORD_MODEL_PATH := "res://assets/models/sverd_01.glb"
 
@@ -30,8 +31,12 @@ const SWORD_MODEL_PATH := "res://assets/models/sverd_01.glb"
 ## Hvor lenge musen må være i ro før sverdet glir mot nærmeste stilling.
 @export var stance_idle_time := 0.25
 @export var stance_pull := 3.0
-@export var blade_length := 1.0
+@export var blade_length := 1.2
 @export_flags_3d_physics var hurtbox_mask := 4
+## Hva sverdet stopper mot når det IKKE hugges (verden + treffsoner).
+@export_flags_3d_physics var block_mask := 5
+## Hvor hardt sverdet dytter ting det presses mot (newton).
+@export var push_strength := 60.0
 
 ## Skulderens plassering i forhold til spilleren (høyre skulder).
 @export var shoulder := Vector3(0.28, 1.4, -0.05)
@@ -67,6 +72,7 @@ var _prev_global := PackedVector3Array()
 var _hit_this_swing := {}
 var _edge_dir := Vector3.RIGHT
 var _peak_speed := 0.0
+var is_blocked := false
 
 @onready var sword: Node3D = $Sword
 @onready var arm: MeshInstance3D = $Arm
@@ -91,6 +97,8 @@ func _input(event: InputEvent) -> void:
 
 func _physics_process(delta: float) -> void:
 	_update_stance(delta)
+	var prev_hand := _hand
+	var prev_xform := sword.transform
 	_hand = _hand.lerp(aim, 1.0 - exp(-follow_sharpness * delta))
 	_update_pose(delta)
 
@@ -100,6 +108,22 @@ func _physics_process(delta: float) -> void:
 	# Farten måles i spillerens eget rom, så gange og snuing ikke teller som hugg.
 	tip_speed = (local_pts[-1] - _prev_local[-1]).length() / maxf(delta, 0.0001)
 	last_damage_preview = damage_for_speed(tip_speed)
+
+	# Rolig bevegelse inn i noe: sverdet stopper og dytter i stedet for å kutte.
+	is_blocked = false
+	if not swinging and tip_speed <= swing_speed_threshold:
+		var block := _find_block(_prev_global, global_pts)
+		if not block.is_empty():
+			is_blocked = true
+			_push(block, delta)
+			_hand = prev_hand
+			sword.transform = prev_xform
+			_update_arm()
+			# Siktet "presser" mot hindringen i stedet for å gå gjennom den.
+			aim = _hand + (aim - _hand).limit_length(0.08)
+			local_pts = _blade_points_local()
+			global_pts = _to_global(local_pts)
+			tip_speed = 0.0
 
 	if not swinging and tip_speed > swing_speed_threshold:
 		swinging = true
@@ -168,8 +192,12 @@ func _update_pose(delta: float) -> void:
 	x = x.normalized()
 	var z := x.cross(blade_dir).normalized()
 	sword.transform = Transform3D(Basis(x, blade_dir, z), hand)
+	_update_arm()
 
+
+func _update_arm() -> void:
 	# Armen er en enkel sylinder fra skulder til hånd.
+	var hand := sword.transform.origin
 	var arm_vec := hand - shoulder
 	var arm_len := arm_vec.length()
 	var up := arm_vec / maxf(arm_len, 0.001)
@@ -194,6 +222,40 @@ func _to_global(pts: PackedVector3Array) -> PackedVector3Array:
 	for p in pts:
 		out.append(global_transform * p)
 	return out
+
+
+func _find_block(from_pts: PackedVector3Array, to_pts: PackedVector3Array) -> Dictionary:
+	var space := get_world_3d().direct_space_state
+	var owner_body := get_parent() as CollisionObject3D
+	for i in to_pts.size():
+		if from_pts[i].is_equal_approx(to_pts[i]):
+			continue
+		var query := PhysicsRayQueryParameters3D.create(from_pts[i], to_pts[i], block_mask)
+		query.collide_with_areas = false
+		query.hit_from_inside = false
+		if owner_body:
+			query.exclude = [owner_body.get_rid()]
+		var res := space.intersect_ray(query)
+		if not res.is_empty():
+			res["direction"] = (to_pts[i] - from_pts[i]).normalized()
+			res["move"] = (to_pts[i] - from_pts[i]).length()
+			return res
+	return {}
+
+
+func _push(block: Dictionary, delta: float) -> void:
+	var collider: Object = block.collider
+	var dir: Vector3 = block.direction
+	# Dyttekraften øker med hvor hardt du presser musen mot hindringen.
+	var press := clampf((aim - _hand).length() / 0.08, 0.3, 1.0)
+	var force := push_strength * press
+	var info := {"point": block.position, "normal": block.normal, "direction": dir, "force": force, "collider": collider}
+	if collider is RigidBody3D:
+		var body := collider as RigidBody3D
+		body.apply_impulse(dir * force * delta, block.position - body.global_position)
+	elif collider.has_method("push"):
+		collider.push(info)
+	blocked.emit(info)
 
 
 func _sweep(from_pts: PackedVector3Array, to_pts: PackedVector3Array) -> void:
@@ -225,6 +287,10 @@ func _sweep(from_pts: PackedVector3Array, to_pts: PackedVector3Array) -> void:
 			"collider": collider,
 			"attacker": get_parent(),
 		}
+		if collider is RigidBody3D:
+			# Løse ting får en kraftig dytt av et hugg.
+			var body := collider as RigidBody3D
+			body.apply_impulse(info.direction * info.damage * 0.08, res.position - body.global_position)
 		var target: Object = collider
 		if not target.has_method("take_hit") and collider is Node and (collider as Node).owner:
 			target = (collider as Node).owner

@@ -23,6 +23,8 @@ func _run() -> void:
 	game._set_playing(true)
 	var dummy: TrainingDummy = game.dummy
 	var sword: SwordController = game.player.sword
+	var player: Player = game.player
+	player.edge_turn_speed = 0.0  # skru av kamera-snuing mens vi tester hugg
 
 	# 1) Rolige bevegelser: frem og tilbake sakte i 2 sekunder.
 	for i in 120:
@@ -55,6 +57,42 @@ func _run() -> void:
 	print("Hugg ovenfra: skade=%.1f" % (dummy.total_damage - before))
 	_check(dummy.total_damage > before, "Hugg ovenfra skal treffe")
 
+	# 5) Rolig press mot dukka: sverdet skal stoppe og dytte, ikke kutte.
+	await _settle(Vector2(0.9, 0.1), sword)
+	before = dummy.total_damage
+	var hits_before := dummy.hit_count
+	for i in 120:
+		_move(Vector2(-3, 0))
+		await physics_frame
+	print("Rolig press: dytt=%d, sverd-sikte x=%.2f" % [dummy.push_count, sword.aim.x])
+	_check(dummy.hit_count == hits_before, "Rolig press skal ikke gi hugg-treff")
+	_check(dummy.push_count > 0, "Rolig press skal dytte dukka")
+	_check(sword.aim.x > -0.3, "Sverdet skal stoppe mot dukka, ikke gå gjennom (x=%.2f)" % sword.aim.x)
+
+	# 6) Rolig press mot en kasse: kassen skal flytte seg.
+	var crate: RigidBody3D = game.get_node("Crate2")
+	player.position = Vector3(crate.position.x + 0.3, 0, crate.position.z + 1.6)
+	player.velocity = Vector3.ZERO
+	var crate_start := crate.position
+	await _settle_here(Vector2(0.6, -0.55), sword)
+	for i in 150:
+		_move(Vector2(-4, 0))
+		await physics_frame
+	await _frames(30)
+	var moved := crate.position.distance_to(crate_start)
+	print("Kasse dyttet: %.2f m" % moved)
+	_check(moved > 0.05, "Kassen skal bli dyttet av sverdet (flyttet %.2f m)" % moved)
+
+	# 7) Kamera-snuing: sverdet helt ut til siden skal snu spilleren.
+	player.edge_turn_speed = 2.2
+	player.position = Vector3(0, 0, 6)
+	var yaw0 := player.rotation.y
+	for i in 120:
+		_move(Vector2(8, 0))
+		await physics_frame
+	print("Snudd: %.2f rad" % (player.rotation.y - yaw0))
+	_check(player.rotation.y < yaw0 - 0.2, "Spilleren skal snu mot høyre når sverdet er ute ved kanten")
+
 	print("RESULTAT: ", "ALT OK" if failures == 0 else "%d FEIL" % failures)
 	quit(failures)
 
@@ -74,7 +112,21 @@ func _swipe(per_frame: Vector2, frames: int) -> void:
 
 
 func _settle(aim: Vector2, sword: SwordController) -> void:
-	# Flytt siktet rolig dit vi vil starte hugget fra.
+	# Gå et skritt bakover (ellers stopper sverdet mot dukka), flytt siktet
+	# rolig dit hugget skal starte, og gå fram igjen.
+	var p: Node3D = game.player
+	p.position = Vector3(0, 0, 4.0)
+	await _frames(3)
+	for i in 90:
+		var d := (aim - sword.aim) / sword.mouse_sensitivity
+		_move(d.limit_length(4.0) * Vector2(1, -1))
+		await physics_frame
+	p.position = Vector3(0, 0, 1.5)
+	p.velocity = Vector3.ZERO
+	await _frames(3)
+
+
+func _settle_here(aim: Vector2, sword: SwordController) -> void:
 	for i in 90:
 		var d := (aim - sword.aim) / sword.mouse_sensitivity
 		_move(d.limit_length(4.0) * Vector2(1, -1))
