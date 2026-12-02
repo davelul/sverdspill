@@ -68,6 +68,10 @@ const STANCES := {
 const BLADE_SAMPLES := 6
 
 var input_enabled := false
+## Sant mens venstre museknapp holdes inne (angrepsmodus).
+var attack_held := false
+## Stillingen sverdet hviler i når du ikke er i angrepsmodus.
+@export var rest_aim := Vector2(0.45, -0.25)
 var aim := Vector2(0.15, 0.0)
 ## Farten til sverdspissen slik du styrer den (m/s).
 var tip_speed := 0.0
@@ -120,9 +124,14 @@ func reset_blade() -> void:
 
 func _input(event: InputEvent) -> void:
 	if not input_enabled:
+		attack_held = false
 		return
-	# Høyre museknapp holdt inne = snu kameraet i stedet for å flytte sverdet.
-	if event is InputEventMouseMotion and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+	# Venstre museknapp holdt inne = angrepsmodus: musen styrer sverdet.
+	# Ellers styrer musen bare kameraet, og sverdet hviler i vaktstilling.
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		attack_held = event.pressed
+		_mouse_moved = true
+	if event is InputEventMouseMotion and attack_held:
 		var rel: Vector2 = event.screen_relative
 		var share := Vector2.ZERO
 		var p := get_parent()
@@ -190,7 +199,12 @@ func _update_stance(delta: float) -> void:
 			best_d = d
 			best = s_name
 	current_stance = best
-	if _idle > stance_idle_time and not is_blocked:
+	if not attack_held:
+		# Utenfor angrepsmodus senkes sverdet rolig til hvilestilling.
+		current_stance = "Hviler"
+		if not is_blocked:
+			aim = aim.lerp(rest_aim, 1.0 - exp(-5.0 * delta))
+	elif _idle > stance_idle_time and not is_blocked:
 		aim = aim.lerp(STANCES[best], 1.0 - exp(-stance_pull * delta))
 
 

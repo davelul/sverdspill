@@ -1,13 +1,15 @@
 class_name Player
 extends CharacterBody3D
-## Spilleren: går med WASD, snur med Q/E eller ved å holde inne høyre museknapp.
+## Spilleren: går med WASD. Musen styrer kameraet fritt. Hold venstre museknapp
+## for angrepsmodus: da styrer musen sverdet, og kameraet følger mykt etter.
 ## Sverdet styres av SwordController (barnet "SwordRig").
 
 @export var walk_speed := 4.0
 @export var sprint_speed := 7.0
 @export var acceleration := 12.0
 @export var turn_speed_keys := 2.5
-@export var turn_sensitivity_mouse := 0.004
+## Kamerafølsomhet i fritt kamera (når du ikke holder venstre museknapp).
+@export var turn_sensitivity_mouse := 0.003
 ## Når sverdet er ute mot kanten (lengre enn dette fra midten) og du fortsetter
 ## å dra musen utover, går mer og mer av bevegelsen til å snu kameraet.
 @export var edge_turn_start := 0.6
@@ -33,10 +35,12 @@ extends CharacterBody3D
 @export var camera_lean := 0.1
 ## Grenser for hvor langt kameraet kan vippe ned og opp (grader).
 @export var pitch_min_deg := -65.0
-@export var pitch_max_deg := 15.0
+@export var pitch_max_deg := 35.0
 
 var camera_pitch := 0.0
 var _yaw_todo := 0.0
+var _free_yaw := 0.0
+var _free_pitch := 0.0
 var _pitch_todo := 0.0
 var _lean := Vector2.ZERO
 var _shake := 0.0
@@ -67,9 +71,10 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		var rel: Vector2 = event.screen_relative
 		_mouse_px_this_tick += rel.length()
-		if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
-			_yaw_todo -= rel.x * turn_sensitivity_mouse
-			_pitch_todo -= rel.y * turn_sensitivity_mouse
+		if not sword.attack_held:
+			# Fritt kamera: musen styrer kameraet direkte, som i et vanlig spill.
+			_free_yaw -= rel.x * turn_sensitivity_mouse
+			_free_pitch -= rel.y * turn_sensitivity_mouse
 		else:
 			var share := camera_share_for(rel)
 			_yaw_todo -= rel.x * share.x * mouse_turn_sensitivity
@@ -125,7 +130,10 @@ func _physics_process(delta: float) -> void:
 	var max_step := camera_max_speed * delta
 	var yaw_step := clampf(_yaw_todo * k, -max_step, max_step)
 	_yaw_todo -= yaw_step
-	rotate_y(yaw_step)
+	rotate_y(yaw_step + _free_yaw)
+	camera_pitch += _free_pitch
+	_free_yaw = 0.0
+	_free_pitch = 0.0
 	var pitch_step := clampf(_pitch_todo * k, -max_step, max_step)
 	_pitch_todo -= pitch_step
 	camera_pitch = clampf(camera_pitch + pitch_step, deg_to_rad(pitch_min_deg), deg_to_rad(pitch_max_deg))

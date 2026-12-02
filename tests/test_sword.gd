@@ -21,6 +21,7 @@ func _run() -> void:
 	game.player.position = Vector3(0, 0, 1.5)
 	await _frames(10)
 	game._set_playing(true)
+	_button(true)  # hold venstre museknapp: angrepsmodus
 	var dummy: TrainingDummy = game.dummy
 	var sword: SwordController = game.player.sword
 	var player: Player = game.player
@@ -127,8 +128,30 @@ func _run() -> void:
 	print("Kamera vippet: %.3f rad" % (player.camera_pitch - pitch0))
 	_check(player.camera_pitch > pitch0 + 0.1, "Kameraet skal vippe opp når musen dras opp")
 
+	# 11) Slipp museknappen: fritt kamera. Musen snur kameraet, ikke sverdet.
+	_button(false)
+	await _frames(120)
+	var rest := sword.aim
+	var yaw3 := player.rotation.y
+	for i in 20:
+		_move(Vector2(10, 0))
+		await physics_frame
+	await _frames(5)
+	var free_turn := angle_difference(yaw3, player.rotation.y)
+	print("Fritt kamera snudd: %.3f rad, sverd flyttet: %.3f" % [free_turn, sword.aim.distance_to(rest)])
+	_check(absf(free_turn + 200.0 * player.turn_sensitivity_mouse) < 0.02, "Fritt kamera skal snu 1:1 med musen")
+	_check(sword.aim.distance_to(rest) < 0.05, "Sverdet skal hvile når museknappen ikke holdes")
+	_check(not sword.swinging, "Ingen hugg uten angrepsmodus")
+
 	print("RESULTAT: ", "ALT OK" if failures == 0 else "%d FEIL" % failures)
 	quit(failures)
+
+
+func _button(pressed: bool) -> void:
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_LEFT
+	ev.pressed = pressed
+	root.push_input(ev)
 
 
 func _move(rel: Vector2) -> void:

@@ -51,9 +51,9 @@ script = ExtResource("2_sword")
 mesh = SubResource("arm_mesh")
 
 [node name="CameraArm" type="SpringArm3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 0.9063, 0.4226, 0, -0.4226, 0.9063, 0.9, 2.6, 0.4)
+transform = Transform3D(1, 0, 0, 0, 0.9703, 0.2419, 0, -0.2419, 0.9703, 0.9, 1.85, 0)
 collision_mask = 1
-spring_length = 3.4
+spring_length = 2.4
 margin = 0.1
 
 [node name="Camera3D" type="Camera3D" parent="CameraArm"]

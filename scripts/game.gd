@@ -3,7 +3,7 @@ extends Node3D
 ## Håndterer startmenyen (Spill-knapp), pausemeny med innstillinger, og visning
 ## av sverdfart og treff.
 
-const SETTINGS_PATH := "user://innstillinger_v4.cfg"
+const SETTINGS_PATH := "user://innstillinger_v5.cfg"
 
 @onready var player: Player = $Player
 @onready var dummy: TrainingDummy = $TrainingDummy
@@ -63,7 +63,7 @@ func _process(_delta: float) -> void:
 	_speed_bar.max_value = s.max_swing_speed
 	_speed_bar.value = s.tip_speed
 	_speed_bar.modulate = Color(1, 0.35, 0.25) if s.tip_speed > s.swing_speed_threshold else Color(0.6, 0.8, 1.0)
-	_stance_label.text = "Stilling: %s%s" % [s.current_stance, "  (presser mot noe)" if s.is_blocked else ""]
+	_stance_label.text = "%s: %s%s" % ["ANGREP" if s.attack_held else "Hold venstre museknapp for å angripe", s.current_stance, "  (presser mot noe)" if s.is_blocked else ""]
 
 
 # Demo-modus: legg til ?demo på slutten av nettadressen (eller start med
@@ -84,6 +84,7 @@ func _demo_requested() -> bool:
 
 func _start_demo() -> void:
 	_demo = true
+	player.sword.attack_held = true
 	_overlay.visible = false
 	_hud.visible = true
 	_aim_ui.visible = true
@@ -248,7 +249,7 @@ func _build_ui() -> void:
 	_play_button.pressed.connect(func(): _set_playing(true))
 	box.add_child(_play_button)
 	var help := Label.new()
-	help.text = "Beveg musen rolig for å flytte sverdet.\nBeveg musen raskt for å hugge.\nWASD = gå · Shift = løp · Q/E eller høyre museknapp = snu\nEsc = åpne og lukke menyen"
+	help.text = "Musen styrer kameraet.\nHold venstre museknapp for å styre sverdet:\nrolig = flytte sverdet, raskt = hugge.\nWASD = gå · Shift = løp · Esc = åpne og lukke menyen"
 	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(help)
 
@@ -262,8 +263,9 @@ func _build_ui() -> void:
 	_add_slider("swing_speed_threshold", "Hugg-terskel (hvor fort du må svinge)", 2.0, 14.0, 0.5)
 	_add_slider("max_swing_speed", "Fart for full skade", 8.0, 30.0, 1.0)
 	_add_slider("follow_sharpness", "Hvor stramt sverdet følger musen", 4.0, 40.0, 1.0)
-	_add_slider("mouse_turn_share", "Hvor mye musen snur kameraet (0 = ingenting)", 0.0, 0.8, 0.05, player)
-	_add_slider("mouse_pitch_share", "Hvor mye musen vipper kameraet opp/ned", 0.0, 0.8, 0.05, player)
+	_add_slider("turn_sensitivity_mouse", "Kamerafølsomhet (fritt kamera)", 0.001, 0.008, 0.0005, player)
+	_add_slider("mouse_turn_share", "I angrep: hvor mye musen snur kameraet", 0.0, 0.8, 0.05, player)
+	_add_slider("mouse_pitch_share", "I angrep: hvor mye musen vipper kameraet", 0.0, 0.8, 0.05, player)
 	_add_slider("camera_smoothing", "Kamera: stramt (høy) eller mykt (lav)", 4.0, 40.0, 1.0, player)
 	_add_slider("camera_max_speed", "Kamera: maks snufart", 1.0, 12.0, 0.5, player)
 	_add_slider("camera_follow_in_swing", "Kamera: hvor mye det følger med i hugg", 0.0, 1.0, 0.05, player)
