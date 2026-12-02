@@ -3,7 +3,7 @@ extends Node3D
 ## Håndterer startmenyen (Spill-knapp), pausemeny med innstillinger, og visning
 ## av sverdfart og treff.
 
-const SETTINGS_PATH := "user://innstillinger_v5.cfg"
+const SETTINGS_PATH := "user://innstillinger_v6.cfg"
 
 @onready var player: Player = $Player
 @onready var dummy: TrainingDummy = $TrainingDummy
