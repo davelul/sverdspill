@@ -25,6 +25,8 @@ func _run() -> void:
 	var sword: SwordController = game.player.sword
 	var player: Player = game.player
 	player.edge_turn_speed = 0.0  # skru av kamera-snuing mens vi tester hugg
+	player.mouse_turn_share = 0.0
+	sword.reset_blade()
 
 	# 1) Rolige bevegelser: frem og tilbake sakte i 2 sekunder.
 	for i in 120:
@@ -35,7 +37,7 @@ func _run() -> void:
 
 	# 2) Middels raskt hugg fra høyre mot venstre.
 	await _settle(Vector2(0.9, 0.2), sword)
-	await _swipe(Vector2(-22, 0), 18)
+	await _swipe(Vector2(-11, 0), 36)
 	var medium := dummy.total_damage
 	print("Middels hugg: treff=%d skade=%.1f" % [dummy.hit_count, medium])
 	_check(dummy.hit_count == 1, "Middels hugg skal gi nøyaktig ett treff (fikk %d)" % dummy.hit_count)
@@ -73,6 +75,8 @@ func _run() -> void:
 	var crate: RigidBody3D = game.get_node("Crate2")
 	player.position = Vector3(crate.position.x + 0.3, 0, crate.position.z + 1.6)
 	player.velocity = Vector3.ZERO
+	await physics_frame
+	sword.reset_blade()
 	var crate_start := crate.position
 	await _settle_here(Vector2(0.6, -0.55), sword)
 	for i in 150:
@@ -84,14 +88,18 @@ func _run() -> void:
 	_check(moved > 0.05, "Kassen skal bli dyttet av sverdet (flyttet %.2f m)" % moved)
 
 	# 7) Kamera-snuing: sverdet helt ut til siden skal snu spilleren.
-	player.edge_turn_speed = 2.2
+	player.edge_turn_speed = 1.2
+	player.mouse_turn_share = 0.4
 	player.position = Vector3(0, 0, 6)
+	await physics_frame
+	sword.reset_blade()
 	var yaw0 := player.rotation.y
-	for i in 120:
+	for i in 40:
 		_move(Vector2(8, 0))
 		await physics_frame
-	print("Snudd: %.2f rad" % (player.rotation.y - yaw0))
-	_check(player.rotation.y < yaw0 - 0.2, "Spilleren skal snu mot høyre når sverdet er ute ved kanten")
+	var turned := angle_difference(yaw0, player.rotation.y)
+	print("Snudd: %.2f rad" % turned)
+	_check(turned < -0.2, "Spilleren skal snu mot høyre når sverdet er ute ved kanten")
 
 	print("RESULTAT: ", "ALT OK" if failures == 0 else "%d FEIL" % failures)
 	quit(failures)
@@ -116,6 +124,8 @@ func _settle(aim: Vector2, sword: SwordController) -> void:
 	# rolig dit hugget skal starte, og gå fram igjen.
 	var p: Node3D = game.player
 	p.position = Vector3(0, 0, 4.0)
+	await physics_frame
+	sword.reset_blade()
 	await _frames(3)
 	for i in 90:
 		var d := (aim - sword.aim) / sword.mouse_sensitivity
@@ -123,6 +133,8 @@ func _settle(aim: Vector2, sword: SwordController) -> void:
 		await physics_frame
 	p.position = Vector3(0, 0, 1.5)
 	p.velocity = Vector3.ZERO
+	await physics_frame
+	sword.reset_blade()
 	await _frames(3)
 
 

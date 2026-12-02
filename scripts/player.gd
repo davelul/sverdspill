@@ -12,7 +12,14 @@ extends CharacterBody3D
 ## spilleren og kameraet seg etter.
 @export var edge_turn_start := 0.55
 ## Hvor fort spilleren snur seg når sverdet er helt ute ved kanten (0 = av).
-@export var edge_turn_speed := 2.2
+@export var edge_turn_speed := 1.2
+## Hvor stor del av sidelengs musebevegelse som snur kameraet direkte
+## (resten flytter sverdet). 0 = bare sverdet, 1 = bare kameraet.
+@export var mouse_turn_share := 0.4
+## Hvor mye kameraet snur per piksel.
+@export var mouse_turn_sensitivity := 0.0035
+
+var _pending_yaw := 0.0
 
 var input_enabled := false
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
@@ -28,13 +35,21 @@ func set_input_enabled(on: bool) -> void:
 func _input(event: InputEvent) -> void:
 	if not input_enabled:
 		return
-	if event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
-		rotate_y(-event.screen_relative.x * turn_sensitivity_mouse)
+	if event is InputEventMouseMotion:
+		var dx: float = event.screen_relative.x
+		if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+			_pending_yaw -= dx * turn_sensitivity_mouse
+		else:
+			_pending_yaw -= dx * mouse_turn_share * mouse_turn_sensitivity
 
 
 func _physics_process(delta: float) -> void:
 	if not is_on_floor():
 		velocity.y -= _gravity * delta
+
+	# Snuing fra musen samles opp og brukes her, i takt med fysikken (glatt bilde).
+	rotate_y(_pending_yaw)
+	_pending_yaw = 0.0
 
 	var input := Vector2.ZERO
 	if input_enabled:

@@ -60,6 +60,14 @@ turn_right={
 3d_physics/layer_1="verden"
 3d_physics/layer_2="spiller"
 3d_physics/layer_3="treffsone"
+3d_physics/layer_4="løse ting"
+3d_physics/layer_5="sverd"
+
+[physics]
+
+common/physics_ticks_per_second=120
+common/physics_interpolation=true
+3d/physics_engine="Jolt Physics"
 
 [rendering]
 

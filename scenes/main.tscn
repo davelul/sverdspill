@@ -87,8 +87,8 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
 
 [node name="Crate1" type="RigidBody3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.2, 0.35, 0.6)
-collision_layer = 5
-collision_mask = 3
+collision_layer = 12
+collision_mask = 27
 mass = 4.0
 physics_material_override = SubResource("crate_phys")
 
@@ -100,8 +100,8 @@ shape = SubResource("crate_shape")
 
 [node name="Crate2" type="RigidBody3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.2, 1.05, 0.6)
-collision_layer = 5
-collision_mask = 3
+collision_layer = 12
+collision_mask = 27
 mass = 4.0
 physics_material_override = SubResource("crate_phys")
 
@@ -113,8 +113,8 @@ shape = SubResource("crate_shape")
 
 [node name="Crate3" type="RigidBody3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.4, 0.35, 0.2)
-collision_layer = 5
-collision_mask = 3
+collision_layer = 12
+collision_mask = 27
 mass = 4.0
 physics_material_override = SubResource("crate_phys")
 

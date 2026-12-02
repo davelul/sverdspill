@@ -3,7 +3,7 @@ extends Node3D
 ## Håndterer "Klikk for å spille", pausemeny med innstillinger, og visning
 ## av sverdfart og treff.
 
-const SETTINGS_PATH := "user://innstillinger.cfg"
+const SETTINGS_PATH := "user://innstillinger_v2.cfg"
 
 @onready var player: Player = $Player
 @onready var dummy: TrainingDummy = $TrainingDummy
@@ -76,6 +76,9 @@ func _start_demo() -> void:
 	_overlay.visible = false
 	_hud.visible = true
 	player.position = dummy.position + Vector3(0, 0, 1.9)
+	player.mouse_turn_share = 0.0
+	player.edge_turn_speed = 0.0
+	player.sword.reset_blade.call_deferred()
 
 
 func _physics_process(delta: float) -> void:
@@ -182,7 +185,8 @@ func _build_ui() -> void:
 	_add_slider("swing_speed_threshold", "Hugg-terskel (hvor fort du må svinge)", 2.0, 14.0, 0.5)
 	_add_slider("max_swing_speed", "Fart for full skade", 8.0, 30.0, 1.0)
 	_add_slider("follow_sharpness", "Hvor stramt sverdet følger musen", 4.0, 40.0, 1.0)
-	_add_slider("edge_turn_speed", "Kamera snur etter sverdet (0 = av)", 0.0, 5.0, 0.1, player)
+	_add_slider("mouse_turn_share", "Hvor mye musen snur kameraet (0 = ingenting)", 0.0, 0.8, 0.05, player)
+	_add_slider("edge_turn_speed", "Kamera snur når sverdet er ved kanten (0 = av)", 0.0, 4.0, 0.1, player)
 
 	var reset := Button.new()
 	reset.text = "Nullstill skade-teller"
