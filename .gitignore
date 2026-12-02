@@ -1,0 +1,11 @@
+# Godot
+.godot/
+/android/
+*.tmp
+# Eksporterte filer
+/build/
+*.exe
+*.pck
+# Windows / Mac
+Thumbs.db
+.DS_Store
