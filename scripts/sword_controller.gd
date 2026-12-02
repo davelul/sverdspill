@@ -88,12 +88,15 @@ var hero_rig: HeroRig
 
 var _hand := Vector2(0.16, 0.14)
 var _target := Transform3D.IDENTITY
+var _active_tip_local := Vector3.ZERO
 var _prev_rig_xf := Transform3D.IDENTITY
-var _prev_target_tip := Vector3.ZERO
+var _prev_active_tip := Vector3.ZERO
 var _prev_target_hand := Vector3.ZERO
 var _hand_vel := Vector3.ZERO
 var _prev_global := PackedVector3Array()
 var _hit_this_swing := {}
+var _hit_cooldowns := {}
+var _low_speed_time := 0.0
 var _edge_dir := Vector3(0.65, 0.1, -0.75).normalized()
 var _peak_speed := 0.0
 var _live_shoulder_local := Vector3(0.16, 1.36, -0.02)
@@ -146,7 +149,7 @@ func reset_blade() -> void:
 	_prev_rig_xf = global_transform
 	_trail_pts.clear()
 	_prev_global = _blade_points_global()
-	_prev_target_tip = _target_tip()
+	_prev_active_tip = _active_tip_local
 	_prev_target_hand = _target.origin
 	_hand_vel = Vector3.ZERO
 
@@ -176,27 +179,44 @@ func _process(_delta: float) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	# Tell ned kort treff-pause per mål så ett hugg aldri kan registrere dobbelt-treff.
+	var expired: Array = []
+	for id in _hit_cooldowns:
+		_hit_cooldowns[id] -= delta
+		if _hit_cooldowns[id] <= 0.0:
+			expired.append(id)
+	for id in expired:
+		_hit_cooldowns.erase(id)
+
 	_update_stance(delta)
 	var blend_rate := 14.0 if attack_held else 6.5
 	combat_blend = lerpf(combat_blend, 1.0 if attack_held else 0.0, 1.0 - exp(-blend_rate * delta))
 	_hand = _hand.lerp(aim, 1.0 - exp(-follow_sharpness * delta))
 	_update_target(delta)
 
-	# Mål sverdfart i spillerens eget rom, så gange og kamerasnuing ikke gir falske hugg.
-	var target_tip := _target_tip()
-	var target_speed := (target_tip - _prev_target_tip).length() / maxf(delta, 0.0001)
-	_prev_target_tip = target_tip
-	# Kombiner styrt fart med faktisk fysisk fart så blokkerte sverd ikke later som de hugger.
-	tip_speed = target_speed if attack_held else 0.0
+	# Mål sverdfart ut fra den aktive musebevegelsen (uavhengig av combat_blend),
+	# slik at det å bare klikke venstre museknapp aldri utløser et falskt hugg.
+	var active_speed := (_active_tip_local - _prev_active_tip).length() / maxf(delta, 0.0001)
+	_prev_active_tip = _active_tip_local
+	tip_speed = active_speed if (attack_held and combat_blend > 0.35) else 0.0
 
 	if attack_held and not swinging and tip_speed > swing_speed_threshold:
 		swinging = true
+		_low_speed_time = 0.0
 		_hit_this_swing.clear()
 		_peak_speed = tip_speed
 		swing_started.emit()
-	elif swinging and (not attack_held or tip_speed < swing_speed_threshold * 0.55):
-		swinging = false
-		swing_ended.emit()
+	elif swinging:
+		if not attack_held:
+			swinging = false
+			swing_ended.emit()
+		elif tip_speed < swing_speed_threshold * 0.55:
+			_low_speed_time += delta
+			if _low_speed_time >= 0.06:
+				swinging = false
+				swing_ended.emit()
+		else:
+			_low_speed_time = 0.0
 
 	_drive_blade(delta)
 
@@ -207,7 +227,7 @@ func _physics_process(delta: float) -> void:
 		_check_swing_contacts()
 		_sweep(_prev_global, global_pts)
 	else:
-		_handle_contacts()
+		_handle_contacts(delta)
 	_prev_global = global_pts
 	if arm and arm.visible:
 		_update_arm()
@@ -353,6 +373,7 @@ func _update_target(delta: float) -> void:
 	ax = ax.normalized()
 	var az := ax.cross(active_blade).normalized()
 	var active_basis := Basis(ax, active_blade, az)
+	_active_tip_local = active_hand + active_blade * blade_length
 
 	var final_basis := ready_basis.slerp(active_basis, combat_blend).orthonormalized()
 	_target = Transform3D(final_basis, hand)
@@ -390,9 +411,9 @@ func _drive_blade(delta: float) -> void:
 	# Fjær-demper for posisjon: stram nok til å føles presis, myk nok til å ha tyngde.
 	var pos_err := goal.origin - cur.origin
 	var rel_lin := blade.linear_velocity - carry_lin
-	var k_pos := 440.0 if swinging else 300.0
-	var d_pos := 34.0 if swinging else 28.0
-	var speed_cap := max_blade_speed if swinging else clampf(tip_speed * 1.6 + 4.5, 4.5, max_blade_speed)
+	var k_pos := 440.0 if swinging else 380.0
+	var d_pos := 34.0 if swinging else 30.0
+	var speed_cap := max_blade_speed if swinging else clampf(tip_speed * 1.6 + 5.5, 5.5, max_blade_speed)
 	var next_lin := rel_lin + (pos_err * k_pos - rel_lin * d_pos) * delta
 	blade.linear_velocity = carry_lin + next_lin.limit_length(speed_cap)
 
@@ -403,9 +424,9 @@ func _drive_blade(delta: float) -> void:
 		angle -= TAU
 	var rot_err := (q.get_axis() * angle) if absf(angle) > 0.0001 else Vector3.ZERO
 	var rel_ang := blade.angular_velocity - carry_ang
-	var k_rot := 320.0 if swinging else 210.0
-	var d_rot := 22.0 if swinging else 20.0
-	var ang_cap := 55.0 if swinging else clampf(tip_speed * 2.2 + 8.0, 8.0, 55.0)
+	var k_rot := 320.0 if swinging else 280.0
+	var d_rot := 22.0 if swinging else 22.0
+	var ang_cap := 55.0 if swinging else clampf(tip_speed * 2.2 + 10.0, 10.0, 55.0)
 	var next_ang := rel_ang + (rot_err * k_rot - rel_ang * d_rot) * delta
 	blade.angular_velocity = carry_ang + next_ang.limit_length(ang_cap)
 
@@ -432,7 +453,7 @@ func _drive_blade(delta: float) -> void:
 		aim = (actual_aim + (aim - actual_aim).limit_length(0.08)).limit_length(1.0)
 
 
-func _handle_contacts() -> void:
+func _handle_contacts(delta: float) -> void:
 	if not is_blocked:
 		return
 	var goal_tip := global_transform * _target_tip()
@@ -441,8 +462,13 @@ func _handle_contacts() -> void:
 	if dir.length() < 0.001:
 		return
 	var force := clampf(dir.length() * 300.0, 5.0, 60.0)
+	var push_dir := dir.normalized()
 	for body in blade.get_colliding_bodies():
-		var info := {"point": cur_tip, "direction": dir.normalized(), "force": force, "collider": body}
+		var info := {"point": cur_tip, "direction": push_dir, "force": force, "collider": body}
+		if body is RigidBody3D:
+			# Overfør jevn dyttekraft til løse objekter (f.eks. kasser) når bladet presser mot dem.
+			var rb := body as RigidBody3D
+			rb.apply_impulse(push_dir * force * 0.75 * delta, cur_tip - rb.global_position)
 		if body.has_method("push"):
 			body.push(info)
 		blocked.emit(info)
@@ -501,9 +527,10 @@ func _sweep(from_pts: PackedVector3Array, to_pts: PackedVector3Array) -> void:
 
 func _register_swing_hit(collider: Object, point: Vector3, normal: Vector3, direction: Vector3, along: float) -> void:
 	var id := collider.get_instance_id()
-	if _hit_this_swing.has(id):
+	if _hit_this_swing.has(id) or _hit_cooldowns.has(id):
 		return
 	_hit_this_swing[id] = true
+	_hit_cooldowns[id] = 0.25
 	var info := {
 		"point": point,
 		"normal": normal,
