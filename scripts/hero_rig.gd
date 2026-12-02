@@ -1,15 +1,12 @@
 class_name HeroRig
 extends SkeletonModifier3D
 ## Styrer hele kroppen proseduralt oppå bein-animasjonene:
-##  1. Dyp atletisk knebøy / dukking + landing-kompresjon med 2-ledds bein-IK
-##     (føttene holdes plantet flatt på bakken).
-##  2. Prosedural hopp- og fall-animasjon i lufta (kne-opptrekk ved hopp,
-##     landing-beredskap i fall) med myke overganger.
-##  3. Ryggrad som vrir, lener, puster og rykker tilbake ved treff, pluss hode
-##     som alltid holder blikket mot målet.
-##  4. To-hånds sverdgrep (både høyre OG venstre hånd på hjaltet) med anatomisk
-##     låst underarmsrotasjon (60 % underarm + 40 % hånd, maks ±80°) slik at
-##     armene ALDRI spinner eller tvinnes rundt seg selv!
+##  1. Krøller de flate T-positur-fingrene på begge hender til lukkede sverdgrep-never
+##     ved innlasting (så fingrene griper rundt skaftet i stedet for å stikke gjennom).
+##  2. Dyp atletisk knebøy / dukking + landing-kompresjon med 2-ledds bein-IK.
+##  3. Prosedural hopp- og fall-animasjon i lufta med myke overganger.
+##  4. Ryggrad med vridning, lening, pust og treff-rekyl + hode som følger målet.
+##  5. Tvinnfri to-hånds arm-IK på sverdgrepet (høyre hånd øverst, venstre nederst).
 
 ## Total vridning av overkroppen rundt loddrett akse (radianer, + = venstre).
 var spine_yaw := 0.0
@@ -24,7 +21,7 @@ var air_blend := 0.0
 var air_vel_y := 0.0
 ## Prosedural landing-kompresjon (0..1 fjærdempet etter nedslag).
 var land_squash := 0.0
-## Diskret hofte-vugg ved snuing på stedet (radianer/skritt-rytme).
+## Diskret hofte-vugg ved snuing på stedet.
 var turn_sway := 0.0
 ## Kort rekyl-rykk i overkroppen når helten blir slått (x = side, y = fram/bak).
 var hit_flinch := Vector2.ZERO
@@ -32,7 +29,7 @@ var hit_flinch := Vector2.ZERO
 var head_yaw_counter := 0.0
 ## Opp/ned-vipp på hodet (radianer, + = opp, - = ned).
 var head_pitch := 0.0
-## Kontinuerlig pustefase (radianer) for levende mikrobevegelse.
+## Kontinuerlig pustefase (radianer).
 var breath_phase := 0.0
 
 ## Sverdets målgrep (verdens-koordinater, øvre grep for høyre hånd) og orientering.
@@ -42,14 +39,16 @@ var blade_edge := Vector3.RIGHT
 var blade_world_basis := Basis.IDENTITY
 ## Avstand mellom høyre hånd (ved parerstangen) og venstre hånd (mot knappen) i meter.
 var two_hand_spacing := 0.14
-## Det visuelle sverdet som låses eksakt til høyre håndflate etter IK.
+## Det visuelle sverdet som låses eksakt til høyre håndgrep etter IK.
 var sword_visual: Node3D
 ## Nåværende sikte (-1..1) og kamp-blanding (0 = kampklar vakt, 1 = aktiv sving).
 var aim_local := Vector2.ZERO
 var combat_blend := 0.0
 
-## Avstand fra håndledd til midten av håndflaten (meter).
-var palm_offset := 0.062
+## Sentrum av den lukkede neven i kanonisk håndrom (meter):
+## palm_offset langs fingrene (knokene) og fist_palm_depth inn i håndflaten.
+var palm_offset := 0.080
+var fist_palm_depth := 0.026
 ## 0 = bare animasjon, 1 = begge armer holder sverdet i to-håndsgrep.
 var arm_weight := 1.0
 
@@ -128,11 +127,130 @@ func setup(skeleton: Skeleton3D) -> void:
 		_l_hand_off = _compute_arm_rest_offset(skeleton, _l_hand, false)
 
 
+## Krøller finger- og tommel-verteksene på begge hender i mesh-en til lukkede never
+## rundt en greps-sylinder (radius 2,6 cm), slik at hendene griper rundt sverdskaftet
+## selv om heltemodellen ikke har egne finger-bein!
+func curl_hands_into_fists(model: Node3D, skeleton: Skeleton3D) -> void:
+	if _r_hand < 0 or _l_hand < 0:
+		return
+	var r_name := skeleton.get_bone_name(_r_hand)
+	var l_name := skeleton.get_bone_name(_l_hand)
+	var meshes := model.find_children("*", "MeshInstance3D", true, false)
+	for node in meshes:
+		var mi := node as MeshInstance3D
+		if mi == null or mi.mesh == null or not (mi.mesh is ArrayMesh):
+			continue
+		var src := mi.mesh as ArrayMesh
+		var skin := mi.skin
+		var r_bind := _find_skin_bind(skin, r_name, _r_hand)
+		var l_bind := _find_skin_bind(skin, l_name, _l_hand)
+		if r_bind < 0 and l_bind < 0:
+			continue
+
+		# Transformer fra mesh-rom direkte til kanonisk håndrom (i cm: Y=fingre, X=±håndbak, Z=tommel).
+		var r_to_c := Transform3D(_r_hand_off, Vector3.ZERO) * (skin.get_bind_pose(r_bind) if (skin and r_bind >= 0) else skeleton.get_bone_global_rest(_r_hand).affine_inverse())
+		var r_from_c := r_to_c.affine_inverse()
+		var l_to_c := Transform3D(_l_hand_off, Vector3.ZERO) * (skin.get_bind_pose(l_bind) if (skin and l_bind >= 0) else skeleton.get_bone_global_rest(_l_hand).affine_inverse())
+		var l_from_c := l_to_c.affine_inverse()
+
+		var dst := ArrayMesh.new()
+		var modified := false
+		for surf in src.get_surface_count():
+			var arrays := src.surface_get_arrays(surf)
+			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var bones = arrays[Mesh.ARRAY_BONES]
+			var weights = arrays[Mesh.ARRAY_WEIGHTS]
+			if verts.is_empty() or bones == null or weights == null:
+				dst.add_surface_from_arrays(src.surface_get_primitive_type(surf), arrays)
+				dst.surface_set_material(surf, src.surface_get_material(surf))
+				continue
+			var bpv: int = bones.size() / verts.size()
+			var norms: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+			var has_norms := norms.size() == verts.size()
+			for vi in verts.size():
+				var rw := 0.0
+				var lw := 0.0
+				var base := vi * bpv
+				for k in bpv:
+					var bi: int = bones[base + k]
+					if bi == r_bind:
+						rw += float(weights[base + k])
+					elif bi == l_bind:
+						lw += float(weights[base + k])
+				var use_r := rw > 0.25 and rw >= lw
+				var use_l := lw > 0.25 and lw > rw
+				if not use_r and not use_l:
+					continue
+				var to_c := r_to_c if use_r else l_to_c
+				var from_c := r_from_c if use_r else l_from_c
+				var sign_b := 1.0 if use_r else -1.0
+				var p := to_c * verts[vi]
+				var u := p.y            # cm fra håndledd mot fingertupper (0..19)
+				var b := p.x * sign_b   # cm fra håndflate mot håndbak (-4..+4)
+				var t := p.z            # cm fra lillefinger mot tommel (-4.8..+8.7)
+
+				var finger_w := smoothstep(5.6, 4.7, t)
+				var thumb_w := smoothstep(4.7, 5.6, t)
+				var changed := false
+				var rot_theta := 0.0
+
+				# 1) Fire fingre (u > 7.8 cm): krøll 215° rundt greps-sylinderen inn i håndflaten!
+				if u > 7.8 and finger_w > 0.001:
+					var du := u - 7.8
+					var r_grip := 2.6
+					var r_eff := maxf(r_grip + b, 0.7)
+					var theta := clampf(du / 2.65, 0.0, PI * 1.22)
+					var u_curl := 7.8 + r_eff * sin(theta)
+					var b_curl := -r_grip + r_eff * cos(theta)
+					u = lerpf(u, u_curl, finger_w)
+					b = lerpf(b, b_curl, finger_w)
+					rot_theta = theta * finger_w
+					changed = true
+
+				# 2) Tommel (t > 4.7 cm, u > 3.5 cm): brett naturlig inn over grep og fingre!
+				if t > 4.7 and u > 3.5 and thumb_w > 0.001:
+					var dt := t - 4.7
+					var u_f := smoothstep(3.5, 6.0, u)
+					var tw := thumb_w * u_f
+					b -= dt * 0.58 * tw
+					t = lerpf(t, 4.7 + dt * 0.42, tw)
+					u += dt * 0.22 * tw
+					changed = true
+
+				if changed:
+					verts[vi] = from_c * Vector3(b * sign_b, u, t)
+					if has_norms and absf(rot_theta) > 0.001:
+						var nc := (to_c.basis * norms[vi]).normalized()
+						var nb := nc.x * sign_b
+						var nu := nc.y
+						var cs := cos(rot_theta)
+						var sn := sin(rot_theta)
+						var nb2 := nb * cs - nu * sn
+						var nu2 := nb * sn + nu * cs
+						norms[vi] = (from_c.basis * Vector3(nb2 * sign_b, nu2, nc.z)).normalized()
+					modified = true
+			arrays[Mesh.ARRAY_VERTEX] = verts
+			if has_norms:
+				arrays[Mesh.ARRAY_NORMAL] = norms
+			dst.add_surface_from_arrays(src.surface_get_primitive_type(surf), arrays)
+			dst.surface_set_material(surf, src.surface_get_material(surf))
+		if modified:
+			mi.mesh = dst
+
+
+static func _find_skin_bind(skin: Skin, bone_name: String, fallback_idx: int) -> int:
+	if skin == null:
+		return fallback_idx
+	for i in skin.get_bind_count():
+		if skin.get_bind_name(i) == bone_name or skin.get_bind_bone(i) == fallback_idx:
+			return i
+	return -1
+
+
 ## Beregner fast rotasjon fra kanonisk arm-basis til modellens rest-bein i T-positur.
 static func _compute_arm_rest_offset(sk: Skeleton3D, bone_idx: int, is_right: bool) -> Basis:
 	var rest := sk.get_bone_global_rest(bone_idx).basis.orthonormalized()
 	var bone_y := rest.y.normalized()
-	# I T-positur ser figuren mot +Z (Vector3.BACK), så tommel/albuebøy peker mot +Z.
 	var thumb := Vector3.BACK - bone_y * Vector3.BACK.dot(bone_y)
 	if thumb.length() < 0.01:
 		thumb = Vector3.UP - bone_y * Vector3.UP.dot(bone_y)
@@ -226,8 +344,7 @@ func _process_modification() -> void:
 		var pose := sk.get_bone_global_pose(bone)
 		sk.set_bone_global_pose(bone, Transform3D(rot * pose.basis, pose.origin))
 
-	# 3) To-hånds grep-punkter i skjelettets rom:
-	#    Høyre hånd på øvre grep (under parerstangen), venstre hånd på nedre grep (mot knappen).
+	# 3) To-hånds grep-punkter i skjelettets rom.
 	var blade_sk := (to_sk.basis * blade_dir).normalized()
 	var edge_sk := (to_sk.basis * blade_edge).normalized()
 	edge_sk -= blade_sk * edge_sk.dot(blade_sk)
@@ -240,12 +357,11 @@ func _process_modification() -> void:
 	var right_grip_sk := to_sk * hand_target
 	var left_grip_sk := right_grip_sk - blade_sk * (two_hand_spacing / unit)
 
-	# 4) Begge kragebein (skulderblader) følger mykt mot sverdet for ledig to-håndssving.
+	# 4) Begge kragebein følger mykt mot sverdet for ledig to-håndssving.
 	if arm_weight > 0.0:
 		_articulate_clavicle(sk, _r_clavicle, _r_arm, right_grip_sk, 0.24 * arm_weight)
 		_articulate_clavicle(sk, _l_clavicle, _l_arm, left_grip_sk, 0.24 * arm_weight)
 
-	# Lagre levende skulder- og brystposisjon i verden (brukes av SwordController).
 	if _r_arm >= 0:
 		live_shoulder_world = sk_xf * sk.get_bone_global_pose(_r_arm).origin
 		if _l_arm >= 0:
@@ -254,8 +370,10 @@ func _process_modification() -> void:
 		else:
 			live_chest_world = live_shoulder_world
 
-	# 5) Begge armer løses med 100 % tvinnfri to-hånds IK på sverdgrepet!
+	# 5) Begge armer løses med tvinnfri to-hånds IK, og sverdskaftet plasseres
+	#    MIDT INNI det lukkede greps-hulrommet på begge nevene!
 	var palm_sk := palm_offset / unit
+	var depth_sk := fist_palm_depth / unit
 	if arm_weight > 0.0:
 		if _r_arm >= 0 and _r_forearm >= 0 and _r_hand >= 0:
 			var r_pole_p := Vector3(0.75, -0.88, 0.30)
@@ -263,13 +381,13 @@ func _process_modification() -> void:
 			r_pole_p += Vector3(0.30, 0.15, 0.35) * maxf(-aim_local.y, 0.0) * combat_blend
 			r_pole_p += Vector3(0.05, -0.15, -0.55) * maxf(-aim_local.x, 0.0) * combat_blend
 			var r_pole_sk := (to_sk.basis * (player_basis * r_pole_p)).normalized()
-			var r_palm_sk := _solve_arm_no_twist(
+			var r_fist_center_sk := _solve_arm_no_twist(
 				sk, _r_arm, _r_forearm, _r_hand,
 				_r_arm_off, _r_fore_off, _r_hand_off,
 				right_grip_sk, blade_sk, edge_sk, r_pole_sk,
-				palm_sk, true, right_axis, up_axis
+				palm_sk, depth_sk, true, right_axis, up_axis
 			)
-			live_palm_world = sk_xf * r_palm_sk
+			live_palm_world = sk_xf * r_fist_center_sk
 			has_live_pose = true
 			if sword_visual != null:
 				sword_visual.global_transform = Transform3D(blade_world_basis, live_palm_world)
@@ -280,13 +398,12 @@ func _process_modification() -> void:
 			l_pole_p += Vector3(-0.30, 0.15, 0.35) * maxf(-aim_local.y, 0.0) * combat_blend
 			l_pole_p += Vector3(-0.05, -0.15, -0.55) * maxf(aim_local.x, 0.0) * combat_blend
 			var l_pole_sk := (to_sk.basis * (player_basis * l_pole_p)).normalized()
-			# Venstre hånd griper rett under høyre hånd på det faktiske låste sverdhjaltet.
 			var actual_left_sk := (to_sk * live_palm_world) - blade_sk * (two_hand_spacing / unit) if has_live_pose else left_grip_sk
 			_solve_arm_no_twist(
 				sk, _l_arm, _l_forearm, _l_hand,
 				_l_arm_off, _l_fore_off, _l_hand_off,
 				actual_left_sk, blade_sk, edge_sk, l_pole_sk,
-				palm_sk, false, right_axis, up_axis
+				palm_sk, depth_sk, false, right_axis, up_axis
 			)
 
 
@@ -305,15 +422,14 @@ func _articulate_clavicle(sk: Skeleton3D, clav_idx: int, sh_idx: int, grip_sk: V
 			sk.set_bone_global_pose(clav_idx, clav_pose)
 
 
-## Løser skulder -> albue -> håndledd -> hånd i én sammenhengende anatomisk ramme
-## med begrenset underarmsrotasjon (60 % underarm, 40 % håndledd, maks ±80°),
-## slik at verken høyre eller venstre arm noen gang kan tvinnes eller spinne!
+## Tvinnfri arm-IK som plasserer sentrum av den krøllede neven (u=palm_sk, b=-depth_sk)
+## nøyaktig på sverdskaftet, med anatomisk fordelt underarmsrotasjon (maks ±80°).
 func _solve_arm_no_twist(
 	sk: Skeleton3D,
 	arm_idx: int, fore_idx: int, hand_idx: int,
 	arm_off: Basis, fore_off: Basis, hand_off: Basis,
 	grip_sk: Vector3, blade_sk: Vector3, edge_sk: Vector3, pole_sk: Vector3,
-	palm_sk: float, is_right: bool, right_axis: Vector3, up_axis: Vector3
+	palm_sk: float, depth_sk: float, is_right: bool, right_axis: Vector3, up_axis: Vector3
 ) -> Vector3:
 	var arm_pose := sk.get_bone_global_pose(arm_idx)
 	var fore_pose := sk.get_bone_global_pose(fore_idx)
@@ -322,8 +438,11 @@ func _solve_arm_no_twist(
 	var l1 := s.distance_to(fore_pose.origin)
 	var l2 := fore_pose.origin.distance_to(hand_pose.origin)
 
-	var palm_dir := (edge_sk + blade_sk * 0.18).normalized()
-	var wrist_target := grip_sk - palm_dir * palm_sk
+	# Beregn omtrentlig håndbak-retning så håndleddet plasseres slik at sverdskaftet
+	# havner INNI den krøllede neven (bak knokene, i håndflaten).
+	var palm_dir := (edge_sk + blade_sk * 0.16).normalized()
+	var approx_back := palm_dir.cross(blade_sk).normalized() if is_right else blade_sk.cross(palm_dir).normalized()
+	var wrist_target := grip_sk - palm_dir * palm_sk + approx_back * depth_sk
 	var to_wrist := wrist_target - s
 	var max_reach := (l1 + l2) * 0.98
 	var min_reach := maxf(absf(l1 - l2) + 0.02 * (l1 + l2), 0.16 * (l1 + l2))
@@ -344,19 +463,18 @@ func _solve_arm_no_twist(
 	var upper_dir := (elbow - s).normalized()
 	var fore_dir := (wrist - elbow).normalized()
 
-	# Eksakt albue-hengselakse (vinkelrett på bøyplanet -> null tvinn i albuen!).
 	var hinge_raw := upper_dir.cross(fore_dir) if is_right else fore_dir.cross(upper_dir)
 	if hinge_raw.length() < 0.001:
 		hinge_raw = bend.cross(upper_dir) if is_right else upper_dir.cross(bend)
 	var back_hinge := hinge_raw.normalized()
 
-	# 1) Overarm: låst rent til bøyplanet.
+	# 1) Overarm
 	var thumb_upper := back_hinge.cross(upper_dir).normalized() if is_right else upper_dir.cross(back_hinge).normalized()
 	var c_upper := Basis(back_hinge, upper_dir, thumb_upper) if is_right else Basis(-back_hinge, upper_dir, thumb_upper)
 	arm_pose.basis = c_upper * arm_off
 	sk.set_bone_global_pose(arm_idx, arm_pose)
 
-	# 2) Underarm: regn ut anatomisk pronasjon/supinasjon mot bladet, begrenset til ±80°.
+	# 2) Underarm (60 % av pronasjon/supinasjon, maks ±80° totalt)
 	var thumb_fore0 := back_hinge.cross(fore_dir).normalized() if is_right else fore_dir.cross(back_hinge).normalized()
 	var wanted_thumb := blade_sk - fore_dir * blade_sk.dot(fore_dir)
 	var roll := 0.0
@@ -366,7 +484,6 @@ func _solve_arm_no_twist(
 		var cos_r := clampf(thumb_fore0.dot(wanted_thumb), -1.0, 1.0)
 		roll = clampf(atan2(sin_r, cos_r), deg_to_rad(-80.0), deg_to_rad(80.0))
 
-	# Fordel 60 % av vridningen i underarmen og 40 % i håndleddet -> null vridnings-klem!
 	var fore_roll := Basis(fore_dir, roll * 0.60)
 	var back_fore := (fore_roll * back_hinge).normalized()
 	var thumb_fore := (fore_roll * thumb_fore0).normalized()
@@ -375,7 +492,7 @@ func _solve_arm_no_twist(
 	fore_pose.basis = c_fore * fore_off
 	sk.set_bone_global_pose(fore_idx, fore_pose)
 
-	# 3) Hånd: resterende 40 % rotasjon + myk håndleddsbøy (maks 38°) mot håndflaten.
+	# 3) Hånd (resterende 40 % rotasjon + myk håndleddsbøy)
 	var hand_roll := Basis(fore_dir, roll)
 	var back_h := (hand_roll * back_hinge).normalized()
 	var thumb_h := (hand_roll * thumb_fore0).normalized()
@@ -394,10 +511,11 @@ func _solve_arm_no_twist(
 	sk.set_bone_global_pose(hand_idx, hand_pose)
 
 	var final_hand := sk.get_bone_global_pose(hand_idx)
-	return final_hand.origin + hand_y * palm_sk
+	# Returner eksakt sentrum av den lukkede neven (midt inni de krøllede fingrene!).
+	return final_hand.origin + hand_y * palm_sk - hand_back * depth_sk
 
 
-## Senker hoftene mykt (opptil 32 cm ved full dukk) og holder føttene flatt på bakken.
+## Senker hoftene mykt (opptil 30 cm ved full dukk) og holder føttene flatt på bakken.
 func _apply_crouch_ik(sk: Skeleton3D, crouch: float, up_axis: Vector3, right_axis: Vector3, fwd_axis: Vector3, unit: float) -> void:
 	var has_l := _l_upleg >= 0 and _l_leg >= 0 and _l_foot >= 0
 	var has_r := _r_upleg >= 0 and _r_leg >= 0 and _r_foot >= 0
@@ -419,20 +537,17 @@ func _apply_crouch_ik(sk: Skeleton3D, crouch: float, up_axis: Vector3, right_axi
 		_solve_leg_ik(sk, _r_upleg, _r_leg, _r_foot, r_foot_saved.origin, r_foot_saved.basis, r_pole, 1.0)
 
 
-## Prosedural hopp- og fall-animasjon:
-## - På vei opp (vel_y > 0): høyre kne trekkes kraftig opp, venstre bein strekkes bakover.
-## - På vei ned (vel_y <= 0): begge bein bøyes framover klare til å ta imot landingen.
+## Prosedural hopp- og fall-animasjon.
 func _apply_air_ik(sk: Skeleton3D, air: float, vel_y: float, up_axis: Vector3, right_axis: Vector3, fwd_axis: Vector3, unit: float) -> void:
 	var has_l := _l_upleg >= 0 and _l_leg >= 0 and _l_foot >= 0
 	var has_r := _r_upleg >= 0 and _r_leg >= 0 and _r_foot >= 0
 	if not (has_l and has_r):
 		return
-	var rise_t := smoothstep(-1.5, 3.5, vel_y)  # 1 = stiger i hopp, 0 = faller
+	var rise_t := smoothstep(-1.5, 3.5, vel_y)
 	var hips_pose := sk.get_bone_global_pose(_hips)
 	var hip_pos := hips_pose.origin
 	var sway := sin(breath_phase * 2.2) * (0.025 / unit) * (1.0 - rise_t)
 
-	# Ønskede fot-posisjoner relativt til hoftene i hopp vs. fall.
 	var r_jump := hip_pos + right_axis * (0.14 / unit) - up_axis * (0.44 / unit) + fwd_axis * (0.12 / unit)
 	var l_jump := hip_pos - right_axis * (0.13 / unit) - up_axis * (0.68 / unit) - fwd_axis * (0.18 / unit)
 

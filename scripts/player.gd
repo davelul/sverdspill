@@ -168,6 +168,7 @@ func _setup_model() -> void:
 	_rig.sword_visual = sword.sword_visual
 	skeleton.add_child(_rig)
 	_rig.setup(skeleton)
+	_rig.curl_hands_into_fists(_model, skeleton)
 	sword.hero_rig = _rig
 
 	var m := _rig.measure(skeleton)

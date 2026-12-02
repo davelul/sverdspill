@@ -118,6 +118,7 @@ var _sidestep_dir := 1.0
 var _stump_drips: Array = []
 var _bar: Node3D
 var _bar_fill: QuadMesh
+var _ragdoll: GoblinRagdoll
 var _unit := 1.0
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 
@@ -370,12 +371,14 @@ func _process(delta: float) -> void:
 			if idx >= 0:
 				_skel.set_bone_pose_scale(idx, Vector3.ONE * 0.001)
 	_update_anchors()
-	if _model:
+	if _model and _ragdoll == null:
 		_tilt = _tilt.lerp(Vector2.ZERO, 1.0 - exp(-7.0 * delta))
 		_model.rotation = Vector3(_tilt.y, PI, _tilt.x)
 
 
 func _physics_process(delta: float) -> void:
+	if state == State.DEAD and _ragdoll != null:
+		return
 	_state_time += delta
 	_attack_cooldown = maxf(_attack_cooldown - delta, 0.0)
 	if not is_on_floor():
@@ -727,23 +730,30 @@ func _stop_stump_drips() -> void:
 			d.emitting = false
 
 
-func _die(_info: Dictionary) -> void:
+func _die(info: Dictionary) -> void:
 	if state == State.DEAD:
 		return
+	var death_vel := velocity
 	_set_state(State.DEAD)
 	health = 0.0
 	_bleeds.clear()
 	_knock = Vector3.ZERO
+	velocity = Vector3.ZERO
 	if _bar:
 		_bar.visible = false
 	collision_layer = 0
-	collision_mask = 1
+	collision_mask = 0
 	for zone in _zone_bodies:
 		for b in _zone_bodies[zone]:
 			if is_instance_valid(b):
 				(b as HitZone).collision_layer = 0
 	if _model and _model.visible:
-		_play("dead", 1.0, 0.15)
+		if _skel:
+			if _anim:
+				_anim.stop()
+			_ragdoll = GoblinRagdoll.activate(self, _skel, severed, body_scale, death_vel, info)
+		else:
+			_play("dead", 1.0, 0.15)
 		# Blodpøl som brer seg under kroppen.
 		Blood.splat(_fx_root(), global_position - global_basis.z * 0.2, 0.3, 1.4)
 	died.emit(self)
@@ -755,5 +765,9 @@ func _die(_info: Dictionary) -> void:
 	var tw := create_tween()
 	tw.tween_interval(25.0)
 	tw.tween_callback(func(): set_physics_process(false))
-	tw.tween_property(self, "position:y", position.y - 1.2, 2.5)
+	if _ragdoll:
+		tw.tween_callback(func(): _ragdoll.begin_sink(2.5))
+		tw.tween_interval(2.6)
+	else:
+		tw.tween_property(self, "position:y", position.y - 1.2, 2.5)
 	tw.tween_callback(queue_free)

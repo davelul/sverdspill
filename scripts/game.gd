@@ -467,7 +467,7 @@ func _on_swing_started() -> void:
 	_sfx.whoosh(clampf(s.tip_speed / s.max_swing_speed, 0.0, 1.0))
 
 
-## Alt som gjør at et treff KJENNES: lyd, risting, FOV-dytt og et lite stopp (pluss saktefilm ved avkapping).
+## Alt som gjør at et treff KJENNES: lyd, risting, FOV-dytt og skarpt kutt-bitt.
 func _on_any_hit(info: Dictionary) -> void:
 	var is_monster := info.has("target_name")
 	if is_monster:
@@ -480,14 +480,24 @@ func _on_any_hit(info: Dictionary) -> void:
 		_sfx.flesh_hit(strength)
 	else:
 		_sfx.hit(strength)
-	player.add_shake(1.0 if dismembered else lerpf(0.35, 0.9, strength))
-	player.add_fov_punch(4.5 if dismembered else lerpf(1.0, 2.6, strength))
+	if dismembered:
+		player.add_shake(0.65)
+		player.add_fov_punch(4.5)
+	elif is_monster:
+		player.add_shake(lerpf(0.18, 0.42, strength))
+		player.add_fov_punch(lerpf(1.2, 2.5, strength))
+	else:
+		player.add_shake(lerpf(0.35, 0.85, strength))
+		player.add_fov_punch(lerpf(0.8, 2.0, strength))
 	if DisplayServer.get_name() != "headless":
 		if dismembered:
-			_hitstop(0.075)
-			_slowmo_until = Time.get_ticks_msec() + 275
+			_hitstop(0.042)
+			_slowmo_until = Time.get_ticks_msec() + 260
+		elif is_monster:
+			# Kort, skarpt skjære-bitt (føles som kniv gjennom kjøtt, ikke et tungt klunk).
+			_hitstop(lerpf(0.016, 0.028, strength))
 		else:
-			_hitstop(lerpf(0.03, 0.075, strength))
+			_hitstop(lerpf(0.035, 0.075, strength))
 
 
 func _on_blocked(_info: Dictionary) -> void:

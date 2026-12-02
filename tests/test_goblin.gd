@@ -115,6 +115,13 @@ func _run() -> void:
 	game.fake_hit(b, "head", 42.0, Vector3(1, 0.1, 0))
 	_check(b.severed.has("head"), "Hardt hugg mot hodet skal kappe det av")
 	_check(b.is_dead(), "Goblin uten hode skal dø")
+	_check(b._ragdoll != null, "Død goblin skal bli til en fysikk-ragdoll")
+	if b._ragdoll and b._ragdoll._bodies.has("hips"):
+		var hips_rb: RigidBody3D = b._ragdoll._bodies["hips"]
+		var h0 := hips_rb.global_position
+		await _frames(90)
+		print("Ragdoll hofter falt: y=%.2f -> %.2f, flyttet=%.2f m" % [h0.y, hips_rb.global_position.y, hips_rb.global_position.distance_to(h0)])
+		_check(hips_rb.global_position.y < h0.y - 0.15, "Ragdoll-kroppen skal falle mot bakken (y=%.2f -> %.2f)" % [h0.y, hips_rb.global_position.y])
 	_check(game.kills == kills_before + 1, "Drepte goblins skal telles")
 
 	# 6) Knusende siste hugg mot kroppen: goblinen går i biter.

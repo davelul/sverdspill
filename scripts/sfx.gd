@@ -137,44 +137,66 @@ func _make_hit() -> AudioStreamWAV:
 
 
 func _make_flesh() -> AudioStreamWAV:
-	# Skarp skjære-lyd + mykt, dypt støt.
-	var n := int(RATE * 0.24)
+	# Skarpt kutt gjennom kjøtt ("SSSHK!"): rask høyfrekvent skjære-sus + svak stål-eggtone,
+	# uten tung, stump trommelyd.
+	var n := int(RATE * 0.17)
 	var out := PackedFloat32Array()
 	out.resize(n)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 23
-	var low := 0.0
-	var band := 0.0
+	var low1 := 0.0
+	var band1 := 0.0
+	var low2 := 0.0
+	var band2 := 0.0
 	for i in n:
 		var t := float(i) / float(RATE)
 		var x := rng.randf_range(-1.0, 1.0)
-		var cut := lerpf(0.55, 0.14, minf(t / 0.12, 1.0))
-		low += cut * band
-		var high := x - low - 0.45 * band
-		band += cut * high
-		var slice := band * exp(-t * 26.0) * 0.95
-		var thump := sin(TAU * (125.0 - 380.0 * t) * t) * exp(-t * 24.0) * 0.75
-		out[i] = clampf(slice + thump, -1.0, 1.0)
+		# Sveipende høyfrekvent skjære-bånd (skarp egg som skjærer tvers gjennom).
+		var c1 := lerpf(0.82, 0.34, minf(t / 0.10, 1.0))
+		low1 += c1 * band1
+		band1 += c1 * (x - low1 - 0.38 * band1)
+		# Våt riv-tekstur i mellomtone-diskant.
+		var c2 := lerpf(0.46, 0.18, minf(t / 0.14, 1.0))
+		low2 += c2 * band2
+		band2 += c2 * (x - low2 - 0.55 * band2)
+		var attack := minf(t / 0.004, 1.0)
+		var slice := band1 * attack * exp(-t * 28.0) * 1.15
+		var wet := band2 * attack * exp(-t * 22.0) * 0.55
+		var edge := (sin(TAU * 3600.0 * t) * 0.09 + sin(TAU * 5200.0 * t) * 0.06) * exp(-t * 48.0)
+		out[i] = clampf(slice + wet + edge, -1.0, 1.0)
 	return _wav(out)
 
 
 func _make_sever() -> AudioStreamWAV:
-	# Dobbelt-smell: bein-knas + tungt vått kutt + svak stålklang.
-	var n := int(RATE * 0.34)
+	# Rent avkappings-kutt ("SHING-SCHLIIK!"): sylskarp stål-skjæring + kort brusk-snitt + våt sprut.
+	var n := int(RATE * 0.28)
 	var out := PackedFloat32Array()
 	out.resize(n)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 31
-	var lp := 0.0
+	var low1 := 0.0
+	var band1 := 0.0
+	var low2 := 0.0
+	var band2 := 0.0
 	for i in n:
 		var t := float(i) / float(RATE)
 		var x := rng.randf_range(-1.0, 1.0)
-		lp = lerpf(lp, x, 0.48)
-		var crunch1 := lp * exp(-t * 32.0) * 0.85
-		var crunch2 := (lp * exp(-maxf(t - 0.035, 0.0) * 28.0) * 0.7) if t > 0.035 else 0.0
-		var sub := sin(TAU * (98.0 - 220.0 * t) * t) * exp(-t * 14.0) * 0.85
-		var steel := sin(TAU * 1850.0 * t) * exp(-t * 22.0) * 0.14
-		out[i] = clampf(crunch1 + crunch2 + sub + steel, -1.0, 1.0)
+		var c1 := lerpf(0.92, 0.26, minf(t / 0.16, 1.0))
+		low1 += c1 * band1
+		band1 += c1 * (x - low1 - 0.30 * band1)
+		var c2 := lerpf(0.55, 0.22, minf(t / 0.22, 1.0))
+		low2 += c2 * band2
+		band2 += c2 * (x - low2 - 0.50 * band2)
+		var attack := minf(t / 0.003, 1.0)
+		# Langt, rent sverd-kutt tvers gjennom.
+		var cleave := band1 * attack * exp(-t * 17.0) * 1.1
+		# Kort, skarpt snitt gjennom bein/brusk (høy mellomtone, ikke stump bass).
+		var snik := sin(TAU * (1550.0 - 4200.0 * t) * t) * exp(-t * 95.0) * 0.35
+		# Våt sprut-hale etter kuttet.
+		var spray := band2 * smoothstep(0.015, 0.05, t) * exp(-t * 13.0) * 0.55
+		# Skarp stål-eggtone som synger gjennom kuttet.
+		var steel := (sin(TAU * (2900.0 + 900.0 * t) * t) * 0.14 + sin(TAU * 4600.0 * t) * 0.09) * exp(-t * 24.0)
+		out[i] = clampf(cleave + snik + spray + steel, -1.0, 1.0)
 	return _wav(out)
 
 

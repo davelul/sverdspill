@@ -162,6 +162,7 @@ func reset_blade() -> void:
 	_hit_cooldowns.clear()
 	_update_target(0.0)
 	blade.global_transform = global_transform * _target
+	blade.collision_mask = block_mask
 	blade.linear_velocity = Vector3.ZERO
 	blade.angular_velocity = Vector3.ZERO
 	blade.reset_physics_interpolation()
@@ -225,15 +226,19 @@ func _physics_process(delta: float) -> void:
 		_low_speed_time = 0.0
 		_hit_this_swing.clear()
 		_peak_speed = tip_speed
+		# Skarpe hugg skjærer rett gjennom mykt monster-kjøtt (lag 64) i stedet for å sprette som en kølle!
+		blade.collision_mask = block_mask & ~64
 		swing_started.emit()
 	elif swinging:
 		if not attack_held:
 			swinging = false
+			blade.collision_mask = block_mask
 			swing_ended.emit()
 		elif tip_speed < swing_speed_threshold * 0.55:
 			_low_speed_time += delta
 			if _low_speed_time >= 0.06:
 				swinging = false
+				blade.collision_mask = block_mask
 				swing_ended.emit()
 		else:
 			_low_speed_time = 0.0
@@ -588,9 +593,13 @@ func _register_swing_hit(collider: Object, point: Vector3, normal: Vector3, dire
 	if collider is RigidBody3D:
 		var body := collider as RigidBody3D
 		body.apply_impulse(info.direction * info.damage * 0.09, point - body.global_position)
+	elif collider is HitZone:
+		# Kjøttkutt: bare en bitte liten, skarp motstand så bladet skjærer rent tvers gjennom!
+		blade.linear_velocity *= 0.88
+		blade.angular_velocity *= 0.90
 	elif collider is StaticBody3D:
-		blade.linear_velocity *= 0.45
-		blade.angular_velocity *= 0.45
+		blade.linear_velocity *= 0.50
+		blade.angular_velocity *= 0.50
 	var target: Object = collider
 	if not target.has_method("take_hit") and collider is Node and (collider as Node).owner:
 		target = (collider as Node).owner
