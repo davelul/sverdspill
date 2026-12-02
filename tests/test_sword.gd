@@ -102,19 +102,22 @@ func _run() -> void:
 	_check(turned < -0.2, "Spilleren skal snu mot høyre når sverdet er ute ved kanten")
 
 	# 8) Sverdet holdt ute ved kanten UTEN å bevege musen: kameraet skal stå stille.
+	await _frames(40)  # la kameraet gli ferdig etter siste musebevegelse
 	var yaw1 := player.rotation.y
 	await _frames(60)
 	var drift := absf(angle_difference(yaw1, player.rotation.y))
 	print("Snuing uten musebevegelse: %.3f rad" % drift)
 	_check(drift < 0.01, "Kameraet skal ikke snu av seg selv når musen er i ro (%.3f)" % drift)
 
-	# 9) Raskt hugg skal ikke snu kameraet (ingen spinning).
+	# 9) Raskt hugg: kameraet følger med, men spinner ikke.
 	await _settle_here(Vector2(0.9, 0.2), sword)
 	var yaw2 := player.rotation.y
-	await _swipe(Vector2(-90, 0), 4)
+	await _swipe(Vector2(-300, 0), 6)
+	await _frames(60)
 	var spin := absf(angle_difference(yaw2, player.rotation.y))
-	print("Kamera-snuing under hugg: %.3f rad" % spin)
-	_check(spin < 0.05, "Kameraet skal ikke snu under raske hugg (%.3f)" % spin)
+	print("Kamera-snuing under voldsomt hugg: %.3f rad" % spin)
+	_check(spin > 0.05, "Kameraet skal følge med på hugget (%.3f)" % spin)
+	_check(spin < 0.6, "Kameraet skal ikke spinne under raske hugg (%.3f)" % spin)
 
 	# 10) Rolig bevegelse opp/ned skal vippe kameraet.
 	var pitch0 := player.camera_pitch

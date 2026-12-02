@@ -90,12 +90,17 @@ var _hit_this_swing := {}
 var _edge_dir := Vector3.RIGHT
 var _peak_speed := 0.0
 
+var _trail_mesh: ImmediateMesh
+var _trail_pts: Array = []  # par av (rot, spiss) i verdens-koordinater
+const TRAIL_LEN := 16
+
 @onready var sword: Node3D = $Sword
 @onready var arm: MeshInstance3D = $Arm
 
 
 func _ready() -> void:
 	_create_blade_body()
+	_create_trail()
 	_build_sword_visual()
 	_update_target(0.0)
 	reset_blade()
@@ -107,6 +112,7 @@ func reset_blade() -> void:
 	blade.linear_velocity = Vector3.ZERO
 	blade.angular_velocity = Vector3.ZERO
 	blade.reset_physics_interpolation()
+	_trail_pts.clear()
 	_prev_global = _blade_points_global()
 	_prev_target_tip = _target_tip()
 	_prev_target_hand = _target.origin
@@ -152,6 +158,7 @@ func _physics_process(delta: float) -> void:
 	_drive_blade(delta)
 
 	var global_pts := _blade_points_global()
+	_update_trail(global_pts)
 	if swinging:
 		_peak_speed = maxf(_peak_speed, tip_speed)
 		_sweep(_prev_global, global_pts)
@@ -293,6 +300,48 @@ func _blade_points_global() -> PackedVector3Array:
 	for i in BLADE_SAMPLES:
 		pts.append(base.lerp(tip, float(i) / float(BLADE_SAMPLES - 1)))
 	return pts
+
+
+## Lysende spor etter bladet under hugg.
+func _create_trail() -> void:
+	_trail_mesh = ImmediateMesh.new()
+	var mi := MeshInstance3D.new()
+	mi.name = "Trail"
+	mi.top_level = true
+	mi.mesh = _trail_mesh
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.vertex_color_use_as_albedo = true
+	mat.albedo_color = Color(1, 1, 1, 1)
+	mi.material_override = mat
+	add_child(mi)
+	mi.global_transform = Transform3D.IDENTITY
+
+
+func _update_trail(pts: PackedVector3Array) -> void:
+	if swinging:
+		_trail_pts.append([pts[2], pts[-1]])
+		if _trail_pts.size() > TRAIL_LEN:
+			_trail_pts.pop_front()
+	elif not _trail_pts.is_empty():
+		_trail_pts.pop_front()
+	_trail_mesh.clear_surfaces()
+	var n := _trail_pts.size()
+	if n < 2:
+		return
+	_trail_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	for i in n:
+		var a := float(i) / float(n - 1)
+		var col := Color(1.0, 0.95, 0.85, a * a * 0.55)
+		_trail_mesh.surface_set_color(col)
+		_trail_mesh.surface_add_vertex(_trail_pts[i][0])
+		_trail_mesh.surface_set_color(col)
+		_trail_mesh.surface_add_vertex(_trail_pts[i][1])
+	_trail_mesh.surface_end()
 
 
 func _create_blade_body() -> void:

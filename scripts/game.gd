@@ -3,7 +3,7 @@ extends Node3D
 ## Håndterer startmenyen (Spill-knapp), pausemeny med innstillinger, og visning
 ## av sverdfart og treff.
 
-const SETTINGS_PATH := "user://innstillinger_v3.cfg"
+const SETTINGS_PATH := "user://innstillinger_v4.cfg"
 
 @onready var player: Player = $Player
 @onready var dummy: TrainingDummy = $TrainingDummy
@@ -18,12 +18,20 @@ var _hit_label: Label
 var _sliders := {}
 var _aim_ui: Control
 var _play_button: Button
+var _sfx: Sfx
+var _last_thud := 0.0
+var _hitstop_until := 0
 
 
 func _ready() -> void:
 	_build_ui()
 	_load_settings()
+	_sfx = Sfx.new()
+	add_child(_sfx)
 	dummy.hit_registered.connect(_on_hit)
+	player.sword.hit_landed.connect(_on_any_hit)
+	player.sword.swing_started.connect(_on_swing_started)
+	player.sword.blocked.connect(_on_blocked)
 	player.sword.swing_started.connect(func(): _swing_label.visible = true)
 	player.sword.swing_ended.connect(func(): _swing_label.visible = false)
 	_set_playing(false)
@@ -46,6 +54,9 @@ func _notification(what: int) -> void:
 
 
 func _process(_delta: float) -> void:
+	if _hitstop_until != 0 and Time.get_ticks_msec() >= _hitstop_until:
+		_hitstop_until = 0
+		Engine.time_scale = 1.0
 	if not _demo and not _overlay.visible and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not DisplayServer.get_name() == "headless":
 		_set_playing(false)
 	var s := player.sword
@@ -133,6 +144,33 @@ func _warm_up_effects() -> void:
 	await get_tree().process_frame
 	_swing_label.visible = false
 	_swing_label.modulate.a = 1.0
+
+
+func _on_swing_started() -> void:
+	var s := player.sword
+	_sfx.whoosh(clampf(s.tip_speed / s.max_swing_speed, 0.0, 1.0))
+
+
+## Alt som gjør at et treff KJENNES: lyd, risting og et bitte lite stopp.
+func _on_any_hit(info: Dictionary) -> void:
+	var strength := clampf(info.damage / player.sword.max_damage, 0.0, 1.0)
+	_sfx.hit(strength)
+	player.add_shake(lerpf(0.35, 1.0, strength))
+	if DisplayServer.get_name() != "headless":
+		_hitstop(lerpf(0.03, 0.09, strength))
+
+
+func _on_blocked(_info: Dictionary) -> void:
+	var now := Time.get_ticks_msec() / 1000.0
+	if now - _last_thud > 0.6 and player.sword.tip_speed > 0.8:
+		_last_thud = now
+		_sfx.thud()
+
+
+## Fryser spillet et øyeblikk når et hugg treffer, så treffet får tyngde.
+func _hitstop(seconds: float) -> void:
+	_hitstop_until = maxi(_hitstop_until, Time.get_ticks_msec() + int(seconds * 1000.0))
+	Engine.time_scale = 0.05
 
 
 func _on_hit(info: Dictionary) -> void:
@@ -226,6 +264,9 @@ func _build_ui() -> void:
 	_add_slider("follow_sharpness", "Hvor stramt sverdet følger musen", 4.0, 40.0, 1.0)
 	_add_slider("mouse_turn_share", "Hvor mye musen snur kameraet (0 = ingenting)", 0.0, 0.8, 0.05, player)
 	_add_slider("mouse_pitch_share", "Hvor mye musen vipper kameraet opp/ned", 0.0, 0.8, 0.05, player)
+	_add_slider("camera_smoothing", "Kamera: stramt (høy) eller mykt (lav)", 4.0, 40.0, 1.0, player)
+	_add_slider("camera_max_speed", "Kamera: maks snufart", 1.0, 12.0, 0.5, player)
+	_add_slider("camera_follow_in_swing", "Kamera: hvor mye det følger med i hugg", 0.0, 1.0, 0.05, player)
 	_add_slider("edge_turn_strength", "Kamera snur når du drar sverdet mot kanten (0 = av)", 0.0, 1.0, 0.05, player)
 
 	var reset := Button.new()
