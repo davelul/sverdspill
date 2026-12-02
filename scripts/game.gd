@@ -16,6 +16,7 @@ var _swing_label: Label
 var _stance_label: Label
 var _hit_label: Label
 var _sliders := {}
+var _aim_ui: Control
 
 
 func _ready() -> void:
@@ -25,6 +26,7 @@ func _ready() -> void:
 	player.sword.swing_started.connect(func(): _swing_label.visible = true)
 	player.sword.swing_ended.connect(func(): _swing_label.visible = false)
 	_set_playing(false)
+	_warm_up_effects()
 	if _demo_requested():
 		_start_demo()
 
@@ -32,6 +34,9 @@ func _ready() -> void:
 func _input(event: InputEvent) -> void:
 	# Musen må "fanges" av spillet. I nettleser må det skje rett etter et klikk.
 	if event is InputEventMouseButton and event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		# Klikk på innstillingene skal styre skyveknappene, ikke starte spillet.
+		if _settings_panel.get_global_rect().has_point(event.position):
+			return
 		if _overlay.visible and event.button_index == MOUSE_BUTTON_LEFT:
 			_set_playing(true)
 			get_viewport().set_input_as_handled()
@@ -75,9 +80,10 @@ func _start_demo() -> void:
 	_demo = true
 	_overlay.visible = false
 	_hud.visible = true
+	_aim_ui.visible = true
 	player.position = dummy.position + Vector3(0, 0, 1.9)
 	player.mouse_turn_share = 0.0
-	player.edge_turn_speed = 0.0
+	player.edge_turn_strength = 0.0
 	player.sword.reset_blade.call_deferred()
 
 
@@ -105,10 +111,31 @@ func _physics_process(delta: float) -> void:
 func _set_playing(on: bool) -> void:
 	_overlay.visible = not on
 	_hud.visible = on
+	if _aim_ui:
+		_aim_ui.visible = on
 	player.set_input_enabled(on)
 	if DisplayServer.get_name() == "headless":
 		return
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if on else Input.MOUSE_MODE_VISIBLE
+
+
+## Viser alle treff-effektene én gang, usynlig, mens spillet starter.
+## Da lages grafikk-programmene (shaderne) med en gang, og spillet fryser ikke
+## ved første hugg (særlig merkbart i nettleseren).
+func _warm_up_effects() -> void:
+	var cam := player.get_node("CameraArm/Camera3D") as Camera3D
+	var p := cam.global_position - cam.global_basis.z * 2.0
+	var fake := {"point": p, "normal": cam.global_basis.z, "direction": Vector3.RIGHT, "damage": 30.0, "speed": 10.0}
+	var big := fake.duplicate()
+	big.damage = 5.0
+	dummy.warm_up(fake)
+	dummy.warm_up(big)
+	_swing_label.visible = true
+	_swing_label.modulate.a = 0.01
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_swing_label.visible = false
+	_swing_label.modulate.a = 1.0
 
 
 func _on_hit(info: Dictionary) -> void:
@@ -152,6 +179,14 @@ func _build_ui() -> void:
 	esc.modulate = Color(1, 1, 1, 0.6)
 	_hud.add_child(esc)
 
+	var aim_ui := AimIndicator.new()
+	aim_ui.sword = player.sword
+	aim_ui.camera = player.get_node("CameraArm/Camera3D")
+	aim_ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	aim_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(aim_ui)
+	_aim_ui = aim_ui
+
 	# Meny / "Klikk for å spille"
 	_overlay = ColorRect.new()
 	(_overlay as ColorRect).color = Color(0, 0, 0, 0.55)
@@ -186,7 +221,7 @@ func _build_ui() -> void:
 	_add_slider("max_swing_speed", "Fart for full skade", 8.0, 30.0, 1.0)
 	_add_slider("follow_sharpness", "Hvor stramt sverdet følger musen", 4.0, 40.0, 1.0)
 	_add_slider("mouse_turn_share", "Hvor mye musen snur kameraet (0 = ingenting)", 0.0, 0.8, 0.05, player)
-	_add_slider("edge_turn_speed", "Kamera snur når sverdet er ved kanten (0 = av)", 0.0, 4.0, 0.1, player)
+	_add_slider("edge_turn_strength", "Kamera snur når du drar sverdet mot kanten (0 = av)", 0.0, 1.0, 0.05, player)
 
 	var reset := Button.new()
 	reset.text = "Nullstill skade-teller"

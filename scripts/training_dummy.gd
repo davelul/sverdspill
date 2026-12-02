@@ -48,7 +48,20 @@ func reset_stats() -> void:
 	last_hit = {}
 
 
-func _spawn_marker(info: Dictionary) -> void:
+## Lager effektene én gang (nesten usynlig) så shaderne er klare før første hugg.
+func warm_up(info: Dictionary) -> void:
+	var nodes := [_spawn_marker(info), _spawn_number(info)]
+	for n in nodes:
+		n.scale = Vector3.ONE * 0.01
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await get_tree().process_frame
+	for n in nodes:
+		if is_instance_valid(n):
+			n.queue_free()
+
+
+func _spawn_marker(info: Dictionary) -> Node3D:
 	# En liten rød skive som ligger flatt på overflaten der sverdet traff,
 	# strukket i hoggretningen. (Forsmak på sår-systemet i Milepæl 3.)
 	var mi := MeshInstance3D.new()
@@ -75,9 +88,10 @@ func _spawn_marker(info: Dictionary) -> void:
 	tw.tween_interval(2.5)
 	tw.tween_property(mat, "albedo_color:a", 0.0, 1.0)
 	tw.tween_callback(mi.queue_free)
+	return mi
 
 
-func _spawn_number(info: Dictionary) -> void:
+func _spawn_number(info: Dictionary) -> Node3D:
 	var label := Label3D.new()
 	var hard: bool = info.damage >= HARD_HIT
 	label.text = ("%d!" if hard else "%d") % roundi(info.damage)
@@ -93,6 +107,7 @@ func _spawn_number(info: Dictionary) -> void:
 	tw.tween_property(label, "global_position", label.global_position + Vector3.UP * 0.8, 1.0)
 	tw.tween_property(label, "modulate:a", 0.0, 1.0).set_delay(0.4)
 	tw.chain().tween_callback(label.queue_free)
+	return label
 
 
 func _wobble(direction: Vector3, damage: float) -> void:

@@ -24,7 +24,7 @@ func _run() -> void:
 	var dummy: TrainingDummy = game.dummy
 	var sword: SwordController = game.player.sword
 	var player: Player = game.player
-	player.edge_turn_speed = 0.0  # skru av kamera-snuing mens vi tester hugg
+	player.edge_turn_strength = 0.0  # skru av kamera-snuing mens vi tester hugg
 	player.mouse_turn_share = 0.0
 	sword.reset_blade()
 
@@ -88,7 +88,7 @@ func _run() -> void:
 	_check(moved > 0.05, "Kassen skal bli dyttet av sverdet (flyttet %.2f m)" % moved)
 
 	# 7) Kamera-snuing: sverdet helt ut til siden skal snu spilleren.
-	player.edge_turn_speed = 1.2
+	player.edge_turn_strength = 1.0
 	player.mouse_turn_share = 0.4
 	player.position = Vector3(0, 0, 6)
 	await physics_frame
@@ -100,6 +100,13 @@ func _run() -> void:
 	var turned := angle_difference(yaw0, player.rotation.y)
 	print("Snudd: %.2f rad" % turned)
 	_check(turned < -0.2, "Spilleren skal snu mot høyre når sverdet er ute ved kanten")
+
+	# 8) Sverdet holdt ute ved kanten UTEN å bevege musen: kameraet skal stå stille.
+	var yaw1 := player.rotation.y
+	await _frames(60)
+	var drift := absf(angle_difference(yaw1, player.rotation.y))
+	print("Snuing uten musebevegelse: %.3f rad" % drift)
+	_check(drift < 0.01, "Kameraet skal ikke snu av seg selv når musen er i ro (%.3f)" % drift)
 
 	print("RESULTAT: ", "ALT OK" if failures == 0 else "%d FEIL" % failures)
 	quit(failures)

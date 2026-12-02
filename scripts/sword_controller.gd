@@ -117,11 +117,11 @@ func _input(event: InputEvent) -> void:
 		return
 	# Høyre museknapp holdt inne = snu kameraet i stedet for å flytte sverdet.
 	if event is InputEventMouseMotion and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+		var rel: Vector2 = event.screen_relative
 		var share := 0.0
 		var p := get_parent()
-		if p and "mouse_turn_share" in p:
-			share = p.mouse_turn_share
-		var rel: Vector2 = event.screen_relative
+		if p and p.has_method("turn_share_for"):
+			share = p.turn_share_for(rel.x)
 		aim += Vector2(rel.x * (1.0 - share), -rel.y) * mouse_sensitivity
 		aim = aim.limit_length(1.0)
 		_mouse_moved = true
@@ -214,6 +214,11 @@ func _update_target(delta: float) -> void:
 	var z := x.cross(blade_dir).normalized()
 	_target = Transform3D(Basis(x, blade_dir, z), hand)
 	sword.transform = _target
+
+
+## Der du styrer sverdspissen, i verdens-koordinater (brukes av siktet på skjermen).
+func target_tip_global() -> Vector3:
+	return global_transform * _target_tip()
 
 
 func _target_tip() -> Vector3:
